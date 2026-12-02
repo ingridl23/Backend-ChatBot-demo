@@ -38,9 +38,10 @@ public class ConversationController {
 		return user;
 	}
 
+	// SUPER_ADMIN incluye ADMIN (ver SecurityConfig.roleHierarchy).
 	private boolean isAdmin(Authentication authentication) {
 		return authentication.getAuthorities().stream()
-				.anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+				.anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
 	}
 
 	// Un USER solo accede a sus propias conversaciones.

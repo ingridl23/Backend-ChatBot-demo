@@ -119,7 +119,7 @@ public class UserController {
         if (!area.getOrganization().getId().equals(caller.getOrganization().getId())) {
             throw new AccessDeniedException("Area does not belong to the authenticated user's organization");
         }
-        if (!hasRole(caller, "ADMIN")) {
+        if (!hasRole(caller, "ADMIN") && !hasRole(caller, SUPER_ADMIN)) {
             if (caller.getArea() == null || !caller.getArea().getId().equals(areaId)) {
                 throw new AccessDeniedException("AREA_ADMIN can only view members of their own area");
             }

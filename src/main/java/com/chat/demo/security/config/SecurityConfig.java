@@ -7,6 +7,8 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.access.hierarchicalroles.RoleHierarchy;
+import org.springframework.security.access.hierarchicalroles.RoleHierarchyImpl;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -78,6 +80,18 @@ public class SecurityConfig {
                 .authenticationProvider(authenticationProvider())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(rateLimitFilter, JwtFilter.class)
+                .build();
+    }
+
+    // SUPER_ADMIN incluye todo lo de ADMIN: un usuario de Sistemas con solo SUPER_ADMIN puede
+    // usar el chat, su perfil y lo que habilita ADMIN. Spring Security aplica este bean tanto a
+    // las reglas de URL de arriba como a @PreAuthorize (hasRole/hasAnyRole). Los chequeos de rol
+    // que se hacen a mano en los controllers (isAdmin, hasRole(user, ...)) no lo ven y tratan a
+    // SUPER_ADMIN explícitamente. Static: lo necesita la configuración de method security.
+    @Bean
+    static RoleHierarchy roleHierarchy() {
+        return RoleHierarchyImpl.withDefaultRolePrefix()
+                .role("SUPER_ADMIN").implies("ADMIN")
                 .build();
     }
 
