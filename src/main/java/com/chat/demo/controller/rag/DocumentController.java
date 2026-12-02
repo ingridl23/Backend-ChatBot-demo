@@ -31,9 +31,9 @@ import com.chat.demo.service.rag.DocumentService;
 import lombok.RequiredArgsConstructor;
 
 /**
- * Lectura: cada usuario ve los documentos de su organización (USER/AREA_ADMIN además
- * acotados a su área en el listado). El SUPER_ADMIN (admin de Sistemas/cómputos) puede
- * leer los de cualquier organización.
+ * Lectura (todos los endpoints GET, vía isVisibleTo): ADMIN ve los documentos de su
+ * organización; USER/AREA_ADMIN solo los globales y los de su área. El SUPER_ADMIN
+ * (admin de Sistemas/cómputos) puede leer los de cualquier organización.
  * Escritura (subir, crear, editar, borrar): exclusiva del SUPER_ADMIN, para cualquier
  * organización. ADMIN y AREA_ADMIN de cada organización quedan solo con lectura.
  */
@@ -62,29 +62,43 @@ public class DocumentController {
 		return hasRole(user, "SUPER_ADMIN");
 	}
 
-	// Filtra a lo que la organización del caller puede ver: ningún endpoint de lectura
-	// confía en un id que venga del cliente (path variable) sin este chequeo.
-	// El SUPER_ADMIN ve documentos de todas las organizaciones.
-	private List<DocumentResponse> scopedToCaller(List<DocumentResponse> docs, User user) {
+	// ADMIN y SUPER_ADMIN ven todos los documentos de la organización; USER y AREA_ADMIN
+	// solo los globales (sin área) y los de su área, igual que el retrieval del chat.
+	private boolean isAreaRestricted(User user) {
+		return !hasRole(user, "ADMIN") && !isSuperAdmin(user);
+	}
+
+	// Regla única de visibilidad para todas las lecturas: ningún endpoint confía en un id
+	// que venga del cliente (path variable) sin pasar por acá.
+	// - SUPER_ADMIN: documentos de cualquier organización.
+	// - ADMIN: documentos de su organización.
+	// - USER / AREA_ADMIN: de su organización, globales o asignados a su área. Sin área
+	//   asignada, solo los globales (mismo criterio que RagServiceImpl.searchRelevantChunks).
+	private boolean isVisibleTo(DocumentResponse doc, User user) {
 		if (isSuperAdmin(user)) {
-			return docs;
+			return true;
 		}
-		Long callerOrganizationId = user.getOrganization().getId();
+		if (!user.getOrganization().getId().equals(doc.getOrganizationId())) {
+			return false;
+		}
+		if (!isAreaRestricted(user)) {
+			return true;
+		}
+		List<Long> areaIds = doc.getAreaIds();
+		boolean global = areaIds == null || areaIds.isEmpty();
+		return global || (user.getArea() != null && areaIds.contains(user.getArea().getId()));
+	}
+
+	private List<DocumentResponse> scopedToCaller(List<DocumentResponse> docs, User user) {
 		return docs.stream()
-				.filter(d -> callerOrganizationId.equals(d.getOrganizationId()))
+				.filter(d -> isVisibleTo(d, user))
 				.toList();
 	}
 
-	// null = sin restricción de área (ADMIN / SUPER_ADMIN ven toda la organización);
-	// USER y AREA_ADMIN quedan limitados a los documentos globales + los de su área.
-	private Long resolveCallerAreaId(User user) {
-		if (hasRole(user, "ADMIN") || isSuperAdmin(user)) {
-			return null;
-		}
-		if (user.getArea() == null) {
-			throw new AccessDeniedException("User has no area assigned");
-		}
-		return user.getArea().getId();
+	// Pre-filtro en la query (por área) cuando el caller tiene área; el resto lo resuelve
+	// scopedToCaller. null = sin filtro de área en la query.
+	private Long queryAreaId(User user) {
+		return isAreaRestricted(user) && user.getArea() != null ? user.getArea().getId() : null;
 	}
 
 	// Organización destino de un documento que carga el SUPER_ADMIN: la indicada, o la
@@ -142,8 +156,7 @@ public class DocumentController {
 			 if (!isSuperAdmin(user) && !organizationId.equals(user.getOrganization().getId())) {
 				 throw new AccessDeniedException("Organization does not belong to the authenticated user");
 			 }
-			 Long callerAreaId = resolveCallerAreaId(user);
-			 return docServ.findByOrganizationScoped(organizationId, callerAreaId);
+			 return scopedToCaller(docServ.findByOrganizationScoped(organizationId, queryAreaId(user)), user);
 		 }
 
 		 // obtener documentacion por area (oficinas o especialidades)
@@ -170,8 +183,8 @@ public class DocumentController {
 		  @PreAuthorize("hasAnyRole('ADMIN','USER','AREA_ADMIN','SUPER_ADMIN')")
 		 public List <DocumentResponse> getDocumentsAll(Authentication authentication) {
 			 User user = currentUser(authentication);
-			 Long callerAreaId = resolveCallerAreaId(user);
-			 return docServ.findByOrganizationScoped(user.getOrganization().getId(), callerAreaId);
+			 return scopedToCaller(
+					 docServ.findByOrganizationScoped(user.getOrganization().getId(), queryAreaId(user)), user);
 		 }
 
 		//eliminar una documentacion
