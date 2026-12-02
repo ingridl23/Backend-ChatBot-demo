@@ -7,8 +7,10 @@ import org.springframework.stereotype.Service;
 import com.chat.demo.dto.IntegrationRequest;
 import com.chat.demo.model.Integration;
 import com.chat.demo.model.IntegrationType;
+import com.chat.demo.model.Organization;
 import com.chat.demo.repository.IntegrationRepository;
 import com.chat.demo.repository.IntegrationTypeRepository;
+import com.chat.demo.repository.OrganizationRepository;
 import com.chat.demo.service.rag.IntegrationService;
 import lombok.RequiredArgsConstructor;
 
@@ -18,11 +20,24 @@ public class IntegrationServiceImpl implements IntegrationService {
 
     private final IntegrationRepository integraRepo;
     private final IntegrationTypeRepository typeRepo;
+    private final OrganizationRepository organizationRepository;
     private final com.chat.demo.mapper.IntegrationMapper mapper;
 
     @Override
     public IntegrationRequest save(IntegrationRequest integration) {
         Integration entity = mapper.toEntity(integration);
+
+        // El mapper no asigna organización ni tipo: se resuelven acá. El controller ya
+        // fijó organizationId con el del usuario autenticado.
+        Organization organization = organizationRepository.findById(integration.getOrganizationId())
+                .orElseThrow(() -> new RuntimeException("Organization not found"));
+        entity.setOrganization(organization);
+        if (integration.getTypeId() != null) {
+            IntegrationType type = typeRepo.findById(integration.getTypeId())
+                    .orElseThrow(() -> new RuntimeException("Integration type not found"));
+            entity.setType(type);
+        }
+
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         Integration saved = integraRepo.save(entity);
@@ -55,8 +70,8 @@ public class IntegrationServiceImpl implements IntegrationService {
     }
 
     @Override
-    public Optional<IntegrationRequest> findByName(String name) {
-        return integraRepo.findByName(name).map(mapper::toResponse);
+    public Optional<IntegrationRequest> findByName(String name, Long organizationId) {
+        return integraRepo.findFirstByNameAndOrganizationId(name, organizationId).map(mapper::toResponse);
     }
 
     @Override
@@ -64,6 +79,11 @@ public class IntegrationServiceImpl implements IntegrationService {
         return integraRepo.findByOrganizationId(organizationId).stream()
                 .findFirst()
                 .map(mapper::toResponse);
+    }
+
+    @Override
+    public boolean belongsToOrganization(Long id, Long organizationId) {
+        return integraRepo.existsByIdAndOrganizationId(id, organizationId);
     }
 
     @Override

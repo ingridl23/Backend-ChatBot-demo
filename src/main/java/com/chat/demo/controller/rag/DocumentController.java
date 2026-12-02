@@ -105,7 +105,7 @@ public class DocumentController {
 		 public DocumentResponse documentUpdate (@PathVariable Long id,@RequestBody DocumentRequest request, Authentication authentication) {
 			 User user = currentUser(authentication);
 			 Long callerAreaId = resolveCallerAreaId(user);
-			 return docServ.update(id, request, callerAreaId);
+			 return docServ.update(id, request, user.getOrganization().getId(), callerAreaId);
 		 }
 
 		 // buscar una documentacion por id
@@ -180,7 +180,7 @@ public class DocumentController {
 		  public void deleteDocumentation(@PathVariable Long id, Authentication authentication) {
 			  User user = currentUser(authentication);
 			  Long callerAreaId = resolveCallerAreaId(user);
-			  docServ.delete(id, callerAreaId);
+			  docServ.delete(id, user.getOrganization().getId(), callerAreaId);
 		  }
 
 

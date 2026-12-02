@@ -10,13 +10,13 @@ import com.chat.demo.model.Faq;
 
 public interface FaqRepository extends JpaRepository<Faq, Long>{
 
-	 Optional<Faq>findByQuestion(String question);
-	 
+	 Optional<Faq> findFirstByQuestionAndOrganizationId(String question, Long organizationId);
+
 	 List<Faq> findByOrganizationId(Long organizationId);
 
 	 List<Faq> findByAreaId(Long areaId);
 
-	 List<Faq> findByIsActiveTrue();
+	 boolean existsByIdAndOrganizationId(Long id, Long organizationId);
 
 	 List<Faq> findByOrganizationIdAndIsActiveTrue(Long organizationId);
 

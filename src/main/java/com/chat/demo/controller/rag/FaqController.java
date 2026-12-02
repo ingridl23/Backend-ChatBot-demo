@@ -45,10 +45,18 @@ public class FaqController {
 	}
 
 
-	// crear o guardar un faq
+	// Un FAQ solo se puede leer/modificar/borrar si es de la organización del caller.
+	private void assertOwnership(Long id, User caller) {
+		if (!faqServ.belongsToOrganization(id, caller.getOrganization().getId())) {
+			throw new AccessDeniedException("FAQ does not belong to the authenticated user's organization");
+		}
+	}
+
+	// crear o guardar un faq: siempre en la organización del admin que lo crea
 	@PostMapping
 	  @PreAuthorize("hasAnyRole('ADMIN')")
-	public FaqResponse faqSave(@RequestBody FaqRequest request) {
+	public FaqResponse faqSave(@RequestBody FaqRequest request, Authentication authentication) {
+		request.setOrganizationId(currentUser(authentication).getOrganization().getId());
 		return faqServ.save(request);
 	}
 
@@ -56,8 +64,9 @@ public class FaqController {
 	// modificar un faq
 	@PutMapping("/{id}")
 	  @PreAuthorize("hasAnyRole('ADMIN')")
-	public FaqResponse faqUpdate(@PathVariable Long id , @RequestBody FaqRequest request) {
-
+	public FaqResponse faqUpdate(@PathVariable Long id , @RequestBody FaqRequest request,
+			Authentication authentication) {
+		assertOwnership(id, currentUser(authentication));
 		 return faqServ.update(id, request);
 	}
 
@@ -65,17 +74,19 @@ public class FaqController {
 
 	@GetMapping("/{id}")
 	@PreAuthorize("hasAnyRole('ADMIN')")
-	public Optional<FaqResponse> faqFoundById(@PathVariable Long id){
+	public Optional<FaqResponse> faqFoundById(@PathVariable Long id, Authentication authentication){
+		assertOwnership(id, currentUser(authentication));
 		return faqServ.findById(id);
 	}
 
-	// buscar un faq a partir de una pregunta
+	// buscar un faq a partir de una pregunta (dentro de la propia organización)
 
 
 	@GetMapping("/question/{question}")
 	@PreAuthorize("hasAnyRole('ADMIN')")
-	public Optional<FaqResponse> faqFoundByQuestionId(@PathVariable String question){
-		return faqServ.findByQuestion(question);
+	public Optional<FaqResponse> faqFoundByQuestionId(@PathVariable String question,
+			Authentication authentication){
+		return faqServ.findByQuestion(question, currentUser(authentication).getOrganization().getId());
 	}
 
 	// buscar y listar faqs por organizacion
@@ -108,19 +119,20 @@ public class FaqController {
 	}
 	
 	
-	// buscar y listar faqs activos
-	
+	// buscar y listar faqs activos de la propia organización
+
 	@GetMapping("/")
 	@PreAuthorize("hasAnyRole('ADMIN')")
-	public List<FaqResponse> faqListActive(){
-		return faqServ.findActive();
+	public List<FaqResponse> faqListActive(Authentication authentication){
+		return faqServ.findActiveByOrganization(currentUser(authentication).getOrganization().getId());
 	}
-	
+
 	//eliminar un faq
-	
+
 	@DeleteMapping("/{id}")
 	@PreAuthorize("hasAnyRole('ADMIN')")
-	public void faqListActive(@PathVariable Long id){
+	public void faqDelete(@PathVariable Long id, Authentication authentication){
+		assertOwnership(id, currentUser(authentication));
 		 faqServ.delete(id);
 	}
 	

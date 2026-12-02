@@ -89,12 +89,13 @@ public class DocumentServiceImpl implements DocumentService {
 	}
 
 	@Override
-	public DocumentResponse update(Long id, DocumentRequest document, Long callerAreaId) {
+	public DocumentResponse update(Long id, DocumentRequest document, Long callerOrganizationId, Long callerAreaId) {
 
 	    DocumentStored existing = documentRepository.findById(id)
 	            .orElseThrow(() ->
 	                    new RuntimeException("Document not found"));
 
+	    assertOrganizationOwnership(existing, callerOrganizationId);
 	    assertAreaOwnership(existing, callerAreaId);
 
 	    existing.setTitle(document.getTitle());
@@ -129,6 +130,15 @@ public class DocumentServiceImpl implements DocumentService {
 	// callerAreaId == null (admin general) => sin restricción. Si no, el documento debe
 	// tener asignada esa área explícitamente (un AREA_ADMIN no puede tocar documentos
 	// globales ni de otras áreas).
+	// Aplica a todos los roles (incluido ADMIN): ningún documento de otra organización
+	// se puede modificar ni borrar.
+	private void assertOrganizationOwnership(DocumentStored document, Long callerOrganizationId) {
+	    if (document.getOrganization() == null
+	            || !document.getOrganization().getId().equals(callerOrganizationId)) {
+	        throw new AccessDeniedException("Document does not belong to the authenticated user's organization");
+	    }
+	}
+
 	private void assertAreaOwnership(DocumentStored document, Long callerAreaId) {
 	    if (callerAreaId == null) {
 	        return;
@@ -199,10 +209,11 @@ public class DocumentServiceImpl implements DocumentService {
 
 	@Override
 	@Transactional
-	public void delete(Long id, Long callerAreaId) {
+	public void delete(Long id, Long callerOrganizationId, Long callerAreaId) {
 		DocumentStored document = documentRepository.findById(id)
 				.orElseThrow(() -> new RuntimeException("Document not found: " + id));
 
+		assertOrganizationOwnership(document, callerOrganizationId);
 		assertAreaOwnership(document, callerAreaId);
 
 		chunkRepository.deleteByDocumentId(id);
