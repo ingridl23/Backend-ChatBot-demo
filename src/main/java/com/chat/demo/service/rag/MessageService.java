@@ -14,11 +14,19 @@ public interface MessageService {
 
 	    Optional<MessageRequest> findById(Long id);
 
-	    Optional<MessageRequest> findByTitle(String title);
+	    Optional<MessageRequest> findByTitle(String title, Long userId);
+
+	    Optional<MessageRequest> findByTitleInOrganization(String title, Long organizationId);
 
 	    List<MessageRequest> findByConversation(Long conversationId);
 
 	    List<MessageRequest> findByUser(Long userId);
+
+	    List<MessageRequest> findByUserInOrganization(Long userId, Long organizationId);
+
+	    boolean isOwnedBy(Long messageId, Long userId);
+
+	    boolean belongsToOrganization(Long messageId, Long organizationId);
 
 	    void delete(Long id);
 	

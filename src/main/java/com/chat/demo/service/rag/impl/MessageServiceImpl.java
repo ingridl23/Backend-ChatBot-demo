@@ -72,8 +72,32 @@ public class MessageServiceImpl implements MessageService {
     }
 
     @Override
-    public Optional<MessageRequest> findByTitle(String title) {
-        return mensajeRepo.findByTitle(title).map(mapper::toResponse);
+    public Optional<MessageRequest> findByTitle(String title, Long userId) {
+        return mensajeRepo.findFirstByTitleAndConversationUserId(title, userId).map(mapper::toResponse);
+    }
+
+    @Override
+    public Optional<MessageRequest> findByTitleInOrganization(String title, Long organizationId) {
+        return mensajeRepo.findFirstByTitleAndConversationUserOrganizationId(title, organizationId)
+                .map(mapper::toResponse);
+    }
+
+    @Override
+    public List<MessageRequest> findByUserInOrganization(Long userId, Long organizationId) {
+        return mensajeRepo.findByUserIdAndUserOrganizationId(userId, organizationId).stream()
+                .map(mapper::toResponse)
+                .toList();
+    }
+
+    // La pertenencia de un mensaje se determina por el dueño de su conversación.
+    @Override
+    public boolean isOwnedBy(Long messageId, Long userId) {
+        return mensajeRepo.existsByIdAndConversationUserId(messageId, userId);
+    }
+
+    @Override
+    public boolean belongsToOrganization(Long messageId, Long organizationId) {
+        return mensajeRepo.existsByIdAndConversationUserOrganizationId(messageId, organizationId);
     }
 
     @Override

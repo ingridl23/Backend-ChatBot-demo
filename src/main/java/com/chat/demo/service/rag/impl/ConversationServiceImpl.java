@@ -3,6 +3,7 @@ package com.chat.demo.service.rag.impl;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import com.chat.demo.dto.ConversationRequest;
@@ -71,6 +72,14 @@ public class ConversationServiceImpl implements ConversationService{
 		    User user = userRepository.findById(conversation.getUserId())
 		            .orElseThrow(() -> new RuntimeException("User not found"));
 
+		    // No se permite reasignar la conversación a un usuario de otra organización.
+		    Long currentOrgId = entity.getUser() != null && entity.getUser().getOrganization() != null
+		            ? entity.getUser().getOrganization().getId() : null;
+		    Long targetOrgId = user.getOrganization() != null ? user.getOrganization().getId() : null;
+		    if (currentOrgId == null || !currentOrgId.equals(targetOrgId)) {
+		        throw new AccessDeniedException("Target user does not belong to the conversation's organization");
+		    }
+
 		    entity.setUser(user);
 		}
 
@@ -93,9 +102,9 @@ public class ConversationServiceImpl implements ConversationService{
 	}
 
 	@Override
-	public Optional<ConversationRequest> findByTitle(String title) {
+	public Optional<ConversationRequest> findByTitle(String title, Long userId) {
 
-		   return conversationRepository.findByTitle(title)
+		   return conversationRepository.findFirstByTitleAndUserId(title, userId)
 		            .map(mapper::toResponse);
 	}
 
@@ -119,6 +128,16 @@ public class ConversationServiceImpl implements ConversationService{
 		    		 .stream()
 			            .map(mapper::toResponse)
 			            .toList();
+	}
+
+	@Override
+	public boolean isOwnedBy(Long conversationId, Long userId) {
+		return conversationRepository.existsByIdAndUserId(conversationId, userId);
+	}
+
+	@Override
+	public boolean belongsToOrganization(Long conversationId, Long organizationId) {
+		return conversationRepository.existsByIdAndUserOrganizationId(conversationId, organizationId);
 	}
 
 	@Override

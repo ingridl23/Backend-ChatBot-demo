@@ -17,11 +17,15 @@ public interface ConversationService {
 
 	    Optional<ConversationRequest> findById(Long id);
 
-	    Optional<ConversationRequest> findByTitle(String title);
+	    Optional<ConversationRequest> findByTitle(String title, Long userId);
 
 	    List<ConversationRequest> findByUser(Long userId);
 
 	    List<ConversationRequest> findActiveByUser(Long userId);
+
+	    boolean isOwnedBy(Long conversationId, Long userId);
+
+	    boolean belongsToOrganization(Long conversationId, Long organizationId);
 
 	    void closeConversation(Long id);
 
