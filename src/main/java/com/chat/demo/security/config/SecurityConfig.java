@@ -52,7 +52,10 @@ public class SecurityConfig {
                         // Los dispatch internos de error/forward no vuelven a pasar por JwtFilter
                         // (OncePerRequestFilter los saltea) y llegan anónimos: sin esto cualquier
                         // 404/405/500 se enmascara como 403 al reenviarse a /error.
-                        .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.FORWARD).permitAll()
+                        // ASYNC: las respuestas Flux (p. ej. /api/chat/ask/stream) se escriben en un
+                        // dispatch asíncrono que tampoco pasa por JwtFilter; solo ocurre para requests
+                        // que ya pasaron la autorización en el dispatch REQUEST original.
+                        .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.FORWARD, DispatcherType.ASYNC).permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/api/auth/**").permitAll()
                         // El logo/favicon lo carga el navegador directo en <img>/<link>, sin JWT.

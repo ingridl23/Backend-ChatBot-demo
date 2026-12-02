@@ -42,7 +42,7 @@ SUPER_ADMIN_USERNAME=<user>  # optional: user granted SUPER_ADMIN on startup (de
 
 Separate repo (React 19 + Vite + TanStack Query + axios), locally at `C:\laragon\www\chat-bot-front-end-demo` (`origin`: `chat-bot-front-end-demo`, branch `main`); `VITE_API_URL=http://localhost:8080/api`. Backend changes to permissions or request bodies usually need a matching front change:
 - `src/context/AuthContext.jsx` derives `isAdmin` / `isAreaAdmin` / `isSuperAdmin` / `isStaff` from `/api/users/me` (`roles` is a list of names) and hides actions the backend would reject with 403.
-- `src/pages/Chat.jsx` creates a conversation (`POST /api/conversation`) on the first question, stores its id per user in localStorage, sends it as `conversationId`, and recreates it once on 403. "Limpiar historial" closes it (`PATCH /api/conversation/close/{id}`, which clears its chat memory) and drops the id, so the next question starts a fresh conversation.
+- `src/pages/Chat.jsx` creates a conversation (`POST /api/conversation`) on the first question, stores its id per user in localStorage, sends it as `conversationId`, and recreates it once on 403. Answers come from `/api/chat/ask/stream` via `askChatStream` in `api.js` (fetch + manual SSE parsing, since axios can't stream in the browser): Spring MVC writes each chunk as `data:<text>` with **no** space after the colon and splits multi-line chunks into several `data:` lines, so the parser keeps leading spaces and joins data lines with `\n`. "Limpiar historial" closes it (`PATCH /api/conversation/close/{id}`, which clears its chat memory) and drops the id, so the next question starts a fresh conversation.
 - `src/services/api.js` `getErrorMessage` reads the `error` field of `GlobalExceptionHandler` responses.
 
 ## Architecture
@@ -121,6 +121,8 @@ Stateless JWT auth. Filter chain (coarse; `@PreAuthorize` on each controller met
 - `/api/documents/**` — ADMIN, USER, AREA_ADMIN or SUPER_ADMIN
 - `/api/chat/**`, `/api/areas/**` — ADMIN, USER or AREA_ADMIN
 - All other endpoints — authenticated
+
+`ERROR`, `FORWARD` and `ASYNC` dispatches are `permitAll`: `JwtFilter` (a `OncePerRequestFilter`) doesn't run on them and the session is stateless, so they'd arrive anonymous — `ASYNC` is what Flux/SSE responses like `/api/chat/ask/stream` are written in, and only happens after the original `REQUEST` dispatch was authorized.
 
 Roles are stored in `users_roles` join table; `CustomUserDetails` exposes them as `ROLE_<name>` authorities. Roles and permissions are **global** (shared by all organizations).
 
