@@ -324,10 +324,33 @@ public class RagServiceImpl implements RagService {
                 context,
                 request.getQuestion());
 
-        return chatClient.prompt()
-                .system(systemPrompt)
-                .user(userPrompt)
-                .stream()
-                .content();
+        // Misma memoria por conversación que ask(): el historial "limpio" (preguntas y
+        // respuestas, sin el CONTEXTO) se manda antes del turno actual.
+        String conversationKey = memoryKey(request.getConversationId());
+        List<Message> history = chatMemory.get(conversationKey);
+
+        // Flux.defer: un acumulador por suscripción. La pregunta y la respuesta completa se
+        // guardan solo si el stream termina bien; si falla o el cliente cancela no se guarda
+        // nada, igual que ask() no deja preguntas huérfanas cuando la llamada falla.
+        return Flux.defer(() -> {
+            StringBuilder answer = new StringBuilder();
+            return chatClient.prompt()
+                    .system(systemPrompt)
+                    .messages(history)
+                    .user(userPrompt)
+                    .stream()
+                    .content()
+                    .doOnNext(chunk -> {
+                        if (chunk != null) {
+                            answer.append(chunk);
+                        }
+                    })
+                    .doOnComplete(() -> {
+                        chatMemory.add(conversationKey, new UserMessage(request.getQuestion()));
+                        if (!answer.toString().isBlank()) {
+                            chatMemory.add(conversationKey, new AssistantMessage(answer.toString()));
+                        }
+                    });
+        });
     }
 }
