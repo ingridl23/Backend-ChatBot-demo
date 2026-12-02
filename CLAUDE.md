@@ -15,11 +15,12 @@ Spring Boot 3.3.5 backend for a multi-tenant chatbot platform with RAG (Retrieva
 # Build (skip tests)
 ./mvnw clean package -DskipTests
 
-# Run all tests
+# Run all tests (SpringChatBotDemoApplicationTests is skipped unless
+# SPRING_DATASOURCE_URL is set — it boots the full context against Postgres)
 ./mvnw test
 
 # Run a specific test class
-./mvnw test -Dtest=SpringChatBotDemoApplicationTests
+./mvnw test -Dtest=MessageServiceImplTest
 
 # Start the PostgreSQL database (with pgvector extension)
 docker compose -f docker-composer.yml up -d
@@ -32,6 +33,7 @@ SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/chatbotdb
 SPRING_DATASOURCE_USERNAME=postgres
 SPRING_DATASOURCE_PASSWORD=<password>
 GROQ_API_KEY=<key>
+JWT_SECRET=<base64 secret>   # required: JwtService fails to start without it
 # Future: OPENAI_API_KEY=<key>
 ```
 
@@ -49,7 +51,7 @@ Organization
 ├── Integrations (external system links)
 └── AISettings (per-org AI configuration)
 
-Conversation → Messages (USER/BOT sender types)
+Conversation (owned by a User) → Messages (SenderType from `sender_types`)
 ```
 
 ### RAG Pipeline
@@ -61,9 +63,11 @@ POST /api/documents/upload
   → RagService.ingestDocument()      # reads PDF, chunks with TokenTextSplitter
   → DocumentChunk saved to Postgres  # chunks stored in SQL (no vectors yet)
 
-POST /api/chat/ask
-  → ChatServiceImpl → RagServiceImpl.ask()
-  → findTop5ByDocumentOrganizationId()  # keyword retrieval (no similarity search)
+POST /api/chat/ask  (and /api/chat/ask/stream, SSE)
+  → ChatController.applyAuthenticatedScope()  # org/area/user taken from the JWT, never the body;
+                                              # conversationId required and must be the caller's
+  → ChatServiceImpl → RagServiceImpl.ask()/askStream()
+  → searchRelevantChunks(question, orgId, areaId)  # keyword retrieval (no similarity search)
   → Groq API (openai/gpt-oss-120b by default, overridable via GROQ_MODEL env var;
     llama-3.3-70b-versatile was shut down by Groq on 2026-08-16)
 ```
@@ -95,6 +99,8 @@ com.chat.demo
 ├── repository/      # Spring Data JPA repositories
 ├── dto/             # Request/Response DTOs
 ├── mapper/          # Manual mappers (entity ↔ DTO)
+├── migration/       # Idempotent CommandLineRunners (data migrations + seeds, run in all profiles)
+├── exception/       # GlobalExceptionHandler (AccessDeniedException → 403, validation → 400)
 └── security/config/ # JwtFilter, SecurityConfig
 ```
 
@@ -106,13 +112,23 @@ Stateless JWT auth. Filter chain:
 - `/api/documents/**`, `/api/chat/**` — ADMIN or USER
 - All other endpoints — authenticated
 
-`@PreAuthorize` annotations on controllers provide method-level enforcement on top of the filter chain. Roles are stored in `users_roles` join table.
+`@PreAuthorize` annotations on controllers provide method-level enforcement on top of the filter chain. Roles are stored in `users_roles` join table; `CustomUserDetails` exposes them as `ROLE_<name>` authorities.
+
+**Tenant/ownership scoping is enforced in the controllers**, on top of role checks. The principal is `CustomUserDetails` (`getUser()` gives the `User` with organization/area loaded):
+- **Never trust tenant or owner IDs from the request body.** `organizationId`, `areaId` and `userId` are overwritten from the authenticated user (e.g. `ChatController.applyAuthenticatedScope()`, `ConversationController`/`MessageController` POST).
+- **Conversations:** a USER only accesses their own (`ConversationService.isOwnedBy`); an ADMIN only those of users in their organization (`belongsToOrganization`). A conversation can't be reassigned to a user of another organization.
+- **Messages:** access follows the message's conversation (same USER/ADMIN rule, via `MessageService.isOwnedBy`/`belongsToOrganization`). Title and per-user lookups are scoped the same way.
+- Denials throw `AccessDeniedException` → 403. "Doesn't exist" and "belongs to someone else" return the same 403 so foreign IDs aren't leaked.
+- Ownership checks use derived `existsBy...` queries (e.g. `existsByIdAndConversationUserOrganizationId`), which are only validated when the Spring context starts.
 
 ### Key Design Decisions
 
 - **No mapstruct** — mappers are written by hand in `mapper/` package
-- **PgVector autoconfiguration is enabled** (`spring.ai.vectorstore.pgvector.initialize-schema=true`, 768 dims, HNSW, COSINE_DISTANCE) and the `vector_store` table exists in Postgres, but `RagServiceImpl` does **not** call `vectorStore.add()`/`similaritySearch()` — an attempt to use Groq's `nomic-embed-text-v1.5` as embedding model failed with `404 model_not_found` (Groq's OpenAI-compatible endpoint only serves chat/completions, not embeddings). Retrieval stays keyword-based (`findTop5ByDocumentOrganizationId`) until a real embeddings provider (OpenAI w/ credits, or a free alternative) is wired in.
+- **PgVector autoconfiguration is enabled** (`spring.ai.vectorstore.pgvector.initialize-schema=true`, 768 dims, HNSW, COSINE_DISTANCE) and the `vector_store` table exists in Postgres, but `RagServiceImpl` does **not** call `vectorStore.add()`/`similaritySearch()` — an attempt to use Groq's `nomic-embed-text-v1.5` as embedding model failed with `404 model_not_found` (Groq's OpenAI-compatible endpoint only serves chat/completions, not embeddings). Retrieval stays keyword-based (`RagServiceImpl.searchRelevantChunks()`: org-global chunks plus the user's area, scored by keyword matches) until a real embeddings provider (OpenAI w/ credits, or a free alternative) is wired in.
 - **PDF storage path** configured via `app.storage.documents-path=documents` (relative to working directory); PDFs are saved to disk and path stored in `DocumentStored.filePath`
 - **Document delete is cascading**: `DocumentServiceImpl.delete()` removes the `DocumentChunk` rows, any matching `vector_store` rows, the physical file, and the `Document` row, in that order, inside a single `@Transactional` method (required because the derived `deleteByDocumentId` query needs an active transaction)
 - **`RagService` is downstream of `DocumentService`** — `DocumentService.upload()` calls `ragService.ingestDocument()` after persisting metadata; there is no separate `/rag/ingest` endpoint
 - **Swagger UI** available at `/swagger-ui.html` (springdoc-openapi 2.5.0)
+- **Message sender type is server-assigned**: `MessageServiceImpl.save()` ignores `senderTypeId` from the body and always uses the `"user"` SenderType (looked up case-insensitively; `MessageRequest.senderTypeId` is output-only). `SenderTypeSeedRunner` creates that row on startup if missing — `sender_types` was empty in both local and deploy.
+- **No Flyway/Liquibase**: schema comes from `ddl-auto=update`; data migrations and seeds live in `migration/` as idempotent `CommandLineRunner`s (`DocumentAreaMigrationRunner`, `SenderTypeSeedRunner`).
+- **`/api/chat/**` validates the body** with `@Valid`: `question` and `conversationId` are required (400 if missing). RAG chat memory is keyed by `"user-" + userId`, not by `conversationId`.
