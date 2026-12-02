@@ -88,4 +88,7 @@ public interface RagService {
 	 
  // Agregar este método a la interfaz RagService:
     Flux<String> askStream(ChatRequest request);
+
+    // Borra el historial que el modelo recuerda de esa conversación (al cerrarla o borrarla).
+    void clearConversationMemory(Long conversationId);
 }

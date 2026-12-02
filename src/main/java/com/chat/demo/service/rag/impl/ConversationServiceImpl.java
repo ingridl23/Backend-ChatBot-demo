@@ -14,6 +14,7 @@ import com.chat.demo.model.User;
 import com.chat.demo.repository.ConversationRepository;
 import com.chat.demo.repository.UserRepository;
 import com.chat.demo.service.rag.ConversationService;
+import com.chat.demo.service.rag.RagService;
 import lombok.RequiredArgsConstructor;
 
 @Service
@@ -23,7 +24,8 @@ public class ConversationServiceImpl implements ConversationService{
 	private final ConversationRepository conversationRepository;
     private final UserRepository userRepository;
 	private final ConversationMapper mapper;
-	
+	private final RagService ragService;
+
 	@Override
 	public ConversationRequest saveConversation (ConversationRequest conversation) {
 		
@@ -149,12 +151,16 @@ public class ConversationServiceImpl implements ConversationService{
 	        conversation.setUpdatedAt(LocalDateTime.now());
 
 	        conversationRepository.save(conversation);
+
+	        // Una conversación cerrada no se vuelve a usar: se libera lo que el modelo recordaba.
+	        ragService.clearConversationMemory(id);
 		
 	}
 
 	@Override
 	public void delete(Long id) {
 		 conversationRepository.deleteById(id);
+		 ragService.clearConversationMemory(id);
 		
 	}
 

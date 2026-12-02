@@ -238,10 +238,22 @@ public class RagServiceImpl implements RagService {
 
     // ===================== ASK (con ChatMemory) =====================
 
+    // La memoria del chat es por conversación (no por usuario): empezar una conversación
+    // nueva ("Limpiar historial" en el front) arranca sin historial previo. El
+    // conversationId ya fue validado como propio del usuario en ChatController.
+    private static String memoryKey(Long conversationId) {
+        return "conversation-" + conversationId;
+    }
+
+    @Override
+    public void clearConversationMemory(Long conversationId) {
+        chatMemory.clear(memoryKey(conversationId));
+    }
+
     @Override
     public ChatResponse ask(ChatRequest request) {
 
-        String conversationId = "user-" + request.getUserId();
+        String conversationId = memoryKey(request.getConversationId());
 
         List<Document> docs =
                 searchRelevantChunks(request.getQuestion(), request.getOrganizationId(), request.getAreaId());
