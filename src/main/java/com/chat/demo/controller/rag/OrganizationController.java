@@ -49,8 +49,9 @@ public class OrganizationController {
         }
     }
 
+    // Alta de organizaciones: solo el SUPER_ADMIN (gestión de la plataforma).
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public OrganizationRequest saveOrganization(@RequestBody OrganizationRequest org) {
         return orgServ.save(org);
     }
@@ -103,11 +104,10 @@ public class OrganizationController {
                 .orElse(List.of());
     }
 
+    // Baja de organizaciones: solo el SUPER_ADMIN, para cualquier organización.
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN')")
-    public void deleteOrganization(@PathVariable Long id, Authentication authentication) {
-        User caller = currentUser(authentication);
-        assertOwnership(id, caller.getOrganization().getId());
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public void deleteOrganization(@PathVariable Long id) {
         orgServ.delete(id);
     }
 

@@ -59,10 +59,15 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/organizations/*/logo", "/api/organizations/*/favicon").permitAll()
                         .requestMatchers("/api/users/me/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN")
                         .requestMatchers("/api/users/area/**").hasAnyRole("ADMIN", "AREA_ADMIN")
-                        .requestMatchers("/api/users/**").hasRole("ADMIN")
-                        .requestMatchers("/api/roles/**").hasRole("ADMIN")
-                        .requestMatchers("/api/permissions/**").hasRole("ADMIN")
-                        .requestMatchers("/api/documents/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN")
+                        // Alta y listado: ADMIN de la organización; editar/borrar solo SUPER_ADMIN
+                        // (@PreAuthorize en UserController).
+                        .requestMatchers("/api/users/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
+                        // Lectura ADMIN/SUPER_ADMIN; la escritura se restringe a SUPER_ADMIN con
+                        // @PreAuthorize en RoleController/PermissionController.
+                        .requestMatchers("/api/roles/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
+                        .requestMatchers("/api/permissions/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
+                        // Escritura de documentos solo SUPER_ADMIN (@PreAuthorize en DocumentController).
+                        .requestMatchers("/api/documents/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN", "SUPER_ADMIN")
                         .requestMatchers("/api/areas/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN")
                         .requestMatchers("/api/chat/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN")
                         .anyRequest().authenticated()

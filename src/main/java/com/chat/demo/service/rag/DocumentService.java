@@ -14,7 +14,9 @@ public interface DocumentService {
 	    DocumentResponse save(DocumentRequest document);
 
 	    // callerAreaId == null significa admin general (sin restricción de área)
-	    DocumentResponse update(Long id, DocumentRequest document, Long callerOrganizationId, Long callerAreaId);
+	    // Solo el SUPER_ADMIN modifica documentos (de cualquier organización); la
+	    // autorización se aplica en DocumentController.
+	    DocumentResponse update(Long id, DocumentRequest document);
 
 	    List<DocumentResponse> findById(Long id);
 
@@ -30,7 +32,7 @@ public interface DocumentService {
 
 	    List<DocumentResponse> findByUploadedBy(Long userId);
 
-	    void delete(Long id, Long callerOrganizationId, Long callerAreaId);
+	    void delete(Long id);
 	    
 	    List<DocumentResponse> findAllDocuments();
 	    

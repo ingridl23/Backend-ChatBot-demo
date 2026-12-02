@@ -34,6 +34,7 @@ SPRING_DATASOURCE_USERNAME=postgres
 SPRING_DATASOURCE_PASSWORD=<password>
 GROQ_API_KEY=<key>
 JWT_SECRET=<base64 secret>   # required: JwtService fails to start without it
+SUPER_ADMIN_USERNAME=<user>  # optional: user granted SUPER_ADMIN on startup (dev defaults to "admin")
 # Future: OPENAI_API_KEY=<key>
 ```
 
@@ -106,18 +107,28 @@ com.chat.demo
 
 ### Security
 
-Stateless JWT auth. Filter chain:
-- `/api/auth/**` — public (login)
-- `/api/users/**`, `/api/roles/**`, `/api/permissions/**` — ADMIN only
-- `/api/documents/**`, `/api/chat/**` — ADMIN or USER
+Stateless JWT auth. Filter chain (coarse; `@PreAuthorize` on each controller method is the real rule):
+- `/api/auth/**` — public (login); `GET /api/organizations/*/logo|favicon` — public
+- `/api/users/me/**` — any role (own profile/password)
+- `/api/users/**`, `/api/roles/**`, `/api/permissions/**` — ADMIN or SUPER_ADMIN
+- `/api/documents/**` — ADMIN, USER, AREA_ADMIN or SUPER_ADMIN
+- `/api/chat/**`, `/api/areas/**` — ADMIN, USER or AREA_ADMIN
 - All other endpoints — authenticated
 
-`@PreAuthorize` annotations on controllers provide method-level enforcement on top of the filter chain. Roles are stored in `users_roles` join table; `CustomUserDetails` exposes them as `ROLE_<name>` authorities.
+Roles are stored in `users_roles` join table; `CustomUserDetails` exposes them as `ROLE_<name>` authorities. Roles and permissions are **global** (shared by all organizations).
+
+**Roles:**
+- `USER` / `AREA_ADMIN` — regular members; AREA_ADMIN can also list the members of their own area.
+- `ADMIN` — admin of one organization. Can **add** members to their own organization (never with the SUPER_ADMIN role), list members, manage areas/FAQs/integrations/AI settings and edit their organization's data and branding. **Cannot** edit or delete users, modify documents, or manage roles/permissions/organizations.
+- `SUPER_ADMIN` — the Sistemas/cómputos department; platform-wide, across all organizations. Only role that can: upload/create/edit/delete documents (optional `organizationId` on upload/create, defaults to its own), edit/delete users (`GET /api/users?organizationId=X` to list another org), create/rename/delete roles and permissions (ADMIN can only read them), and create/delete organizations. Also reads documents of any organization. In practice the user keeps `ADMIN` too (chat/areas still require ADMIN/USER/AREA_ADMIN).
+- The first SUPER_ADMIN is granted by `SuperAdminSeedRunner` from `app.super-admin.username` (`SUPER_ADMIN_USERNAME`); an ADMIN can never assign that role.
 
 **Tenant/ownership scoping is enforced in the controllers**, on top of role checks. The principal is `CustomUserDetails` (`getUser()` gives the `User` with organization/area loaded):
 - **Never trust tenant or owner IDs from the request body.** `organizationId`, `areaId` and `userId` are overwritten from the authenticated user (e.g. `ChatController.applyAuthenticatedScope()`, `ConversationController`/`MessageController` POST).
 - **Conversations:** a USER only accesses their own (`ConversationService.isOwnedBy`); an ADMIN only those of users in their organization (`belongsToOrganization`). A conversation can't be reassigned to a user of another organization.
 - **Messages:** access follows the message's conversation (same USER/ADMIN rule, via `MessageService.isOwnedBy`/`belongsToOrganization`). Title and per-user lookups are scoped the same way.
+- **Documents:** reads are limited to the caller's organization (list endpoints also to global docs + the caller's area for USER/AREA_ADMIN), except SUPER_ADMIN. Areas assigned to a document must belong to the document's organization (`DocumentServiceImpl.resolveAreas`).
+- **FAQs and integrations:** every endpoint is limited to the caller's organization (`belongsToOrganization`); `save()` takes the organization from the token. Integrations hold per-org credentials (`apiKey`, `baseUrl`).
 - Denials throw `AccessDeniedException` → 403. "Doesn't exist" and "belongs to someone else" return the same 403 so foreign IDs aren't leaked.
 - Ownership checks use derived `existsBy...` queries (e.g. `existsByIdAndConversationUserOrganizationId`), which are only validated when the Spring context starts.
 
@@ -130,5 +141,5 @@ Stateless JWT auth. Filter chain:
 - **`RagService` is downstream of `DocumentService`** — `DocumentService.upload()` calls `ragService.ingestDocument()` after persisting metadata; there is no separate `/rag/ingest` endpoint
 - **Swagger UI** available at `/swagger-ui.html` (springdoc-openapi 2.5.0)
 - **Message sender type is server-assigned**: `MessageServiceImpl.save()` ignores `senderTypeId` from the body and always uses the `"user"` SenderType (looked up case-insensitively; `MessageRequest.senderTypeId` is output-only). `SenderTypeSeedRunner` creates that row on startup if missing — `sender_types` was empty in both local and deploy.
-- **No Flyway/Liquibase**: schema comes from `ddl-auto=update`; data migrations and seeds live in `migration/` as idempotent `CommandLineRunner`s (`DocumentAreaMigrationRunner`, `SenderTypeSeedRunner`).
+- **No Flyway/Liquibase**: schema comes from `ddl-auto=update`; data migrations and seeds live in `migration/` as idempotent `CommandLineRunner`s that run in all profiles: `DocumentAreaMigrationRunner`, `SenderTypeSeedRunner`, `SuperAdminSeedRunner` (creates the SUPER_ADMIN role and grants it to `app.super-admin.username`) and `LegacyOrganizationMigrationRunner` (assigns FAQs/integrations saved with `organization_id` NULL — before the save() fix — to organization 1). `DataInitializer` (dev profile only) seeds org 1 "Empresa Uno", area 1 "Sistemas" and the `admin`/`user` users.
 - **`/api/chat/**` validates the body** with `@Valid`: `question` and `conversationId` are required (400 if missing). RAG chat memory is keyed by `"user-" + userId`, not by `conversationId`.

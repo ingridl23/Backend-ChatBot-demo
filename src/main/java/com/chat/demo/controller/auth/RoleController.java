@@ -22,26 +22,29 @@ import lombok.RequiredArgsConstructor;
 @RestController
 @RequestMapping("/api/roles")
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('ADMIN')")
+// Los roles son globales (compartidos por todas las organizaciones): solo el SUPER_ADMIN
+// los crea, modifica o borra. Los ADMIN de cada organización solo pueden consultarlos
+// (los necesitan para asignar roles a sus usuarios).
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 public class RoleController {
 
 	private final RoleServiceImpl roleService;
 
-   
+
 	 @PostMapping
-	   
+
 	    public Role createRole(@RequestBody RoleRequest request) {
 	        return roleService.createRole(request);
 	    }
 
 	    @GetMapping
-	 
+	    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
 	    public List<Role> getAllRoles() {
 	        return roleService.getAllRoles();
 	    }
 
 	    @GetMapping("/{id}")
-	  
+	    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
 	    public Optional<Role> getRolById(@PathVariable Long id) {
 	        return roleService.getRolesById(id);
 	    }
@@ -53,7 +56,6 @@ public class RoleController {
 	    }
 	    
 	    @PatchMapping("/{id}")
-		  @PreAuthorize("hasRole('ADMIN')")
 	      public void updateRole(@PathVariable Long id,String nombre) {
 		   roleService.updateRole(id,nombre);
 	   }

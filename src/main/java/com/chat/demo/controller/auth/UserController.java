@@ -1,6 +1,7 @@
 package com.chat.demo.controller.auth;
 
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.chat.demo.dto.AdminUpdateUserRequest;
@@ -24,6 +26,7 @@ import com.chat.demo.mapper.UserMapper;
 import com.chat.demo.model.Area;
 import com.chat.demo.model.User;
 import com.chat.demo.service.auth.CustomUserDetails;
+import com.chat.demo.service.auth.RoleService;
 import com.chat.demo.service.auth.UserService;
 import com.chat.demo.service.rag.AreaService;
 
@@ -38,6 +41,23 @@ public class UserController {
     private final UserMapper userMapper;
     private final UserService userService;
     private final AreaService areaService;
+    private final RoleService roleService;
+
+    private static final String SUPER_ADMIN = "SUPER_ADMIN";
+
+    // Solo un SUPER_ADMIN puede otorgar el rol SUPER_ADMIN; un ADMIN de organización no
+    // puede escalar privilegios asignándoselo a un usuario (ni a sí mismo).
+    private void assertCanAssignRoles(Set<Long> rolesId, User caller) {
+        if (rolesId == null || hasRole(caller, SUPER_ADMIN)) {
+            return;
+        }
+        boolean grantsSuperAdmin = rolesId.stream()
+                .map(roleService::getRolesById)
+                .anyMatch(r -> r.isPresent() && SUPER_ADMIN.equals(r.get().getName()));
+        if (grantsSuperAdmin) {
+            throw new AccessDeniedException("Only a SUPER_ADMIN can assign the SUPER_ADMIN role");
+        }
+    }
 
     private User currentUser(Authentication authentication) {
         CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
@@ -52,15 +72,9 @@ public class UserController {
         return user.getRoles().stream().anyMatch(r -> roleName.equals(r.getName()));
     }
 
-    private User findOwnedOrThrow(Long id, Long callerOrganizationId) {
-        User user = userService.getUserById(id)
-                .orElseThrow(() -> new RuntimeException("User not found"));
-        if (user.getOrganization() == null || !user.getOrganization().getId().equals(callerOrganizationId)) {
-            throw new AccessDeniedException("User does not belong to your organization");
-        }
-        return user;
-    }
-
+    // Alta de miembros: el ADMIN de cada organización puede dar de alta usuarios en su
+    // propia organización. Editar y borrar usuarios lo administra solo el departamento
+    // de Sistemas (SUPER_ADMIN).
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
     public UserResponse createUser(@Valid @RequestBody UserRequest request, Authentication authentication) {
@@ -68,15 +82,26 @@ public class UserController {
         // El organizationId nunca se toma del cliente: el nuevo usuario siempre
         // queda en la misma organización que el admin que lo crea.
         request.setOrganizationId(caller.getOrganization().getId());
+        assertCanAssignRoles(request.getRolesId(), caller);
         return userMapper.toResponse(userService.createUser(request));
     }
 
-    // Listar los integrantes de la propia organización.
+    // Listar los integrantes de la propia organización. El SUPER_ADMIN puede indicar
+    // organizationId para listar los de cualquier organización.
     @GetMapping
-    @PreAuthorize("hasRole('ADMIN')")
-    public List<UserResponse> getOrganizationUsers(Authentication authentication) {
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    public List<UserResponse> getOrganizationUsers(
+            @RequestParam(value = "organizationId", required = false) Long organizationId,
+            Authentication authentication) {
         User caller = currentUser(authentication);
-        return userService.getUsersByOrganization(caller.getOrganization().getId())
+        Long targetOrganizationId = caller.getOrganization().getId();
+        if (organizationId != null && !organizationId.equals(targetOrganizationId)) {
+            if (!hasRole(caller, SUPER_ADMIN)) {
+                throw new AccessDeniedException("Organization does not belong to the authenticated user");
+            }
+            targetOrganizationId = organizationId;
+        }
+        return userService.getUsersByOrganization(targetOrganizationId)
                 .stream()
                 .map(userMapper::toResponse)
                 .toList();
@@ -106,25 +131,21 @@ public class UserController {
                 .toList();
     }
 
-    // Un ADMIN edita a cualquier usuario de su propia organización.
+    // Editar usuarios: solo el SUPER_ADMIN (Sistemas), en cualquier organización.
+    // UserServiceImpl.updateUser valida que el área nueva sea de la organización del usuario.
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
-    public UserResponse updateUser(@PathVariable Long id, @Valid @RequestBody AdminUpdateUserRequest request,
-            Authentication authentication) {
-        User caller = currentUser(authentication);
-        User target = findOwnedOrThrow(id, caller.getOrganization().getId());
-        userService.updateUser(target.getId(), request.getUserName(), request.getEmail(), request.getPassword(),
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public UserResponse updateUser(@PathVariable Long id, @Valid @RequestBody AdminUpdateUserRequest request) {
+        userService.updateUser(id, request.getUserName(), request.getEmail(), request.getPassword(),
                 request.getAreaId(), request.getRolesId());
         return userMapper.toResponse(userService.getUserById(id)
                 .orElseThrow(() -> new RuntimeException("User not found")));
     }
 
-    // Un ADMIN borra a cualquier usuario de su propia organización.
+    // Borrar usuarios: solo el SUPER_ADMIN (Sistemas), en cualquier organización.
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Void> deleteUser(@PathVariable Long id, Authentication authentication) {
-        User caller = currentUser(authentication);
-        findOwnedOrThrow(id, caller.getOrganization().getId());
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<Void> deleteUser(@PathVariable Long id) {
         userService.deleteUser(id);
         return ResponseEntity.noContent().build();
     }

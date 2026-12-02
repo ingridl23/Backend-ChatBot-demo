@@ -65,7 +65,7 @@ public class DocumentServiceImpl implements DocumentService {
 		DocumentStatus status = docStatusRepo.findById(document.getStatusId())
 	            .orElseThrow(() -> new RuntimeException("Status not found"));
 
-	    Set<Area> areas = resolveAreas(document.getAreaIds());
+	    Set<Area> areas = resolveAreas(document.getAreaIds(), document.getOrganizationId());
 
 	    Organization organization = organizationRepo
 	            .findById(document.getOrganizationId())
@@ -89,14 +89,11 @@ public class DocumentServiceImpl implements DocumentService {
 	}
 
 	@Override
-	public DocumentResponse update(Long id, DocumentRequest document, Long callerOrganizationId, Long callerAreaId) {
+	public DocumentResponse update(Long id, DocumentRequest document) {
 
 	    DocumentStored existing = documentRepository.findById(id)
 	            .orElseThrow(() ->
 	                    new RuntimeException("Document not found"));
-
-	    assertOrganizationOwnership(existing, callerOrganizationId);
-	    assertAreaOwnership(existing, callerAreaId);
 
 	    existing.setTitle(document.getTitle());
 	    existing.setFileSize(document.getFileSize());
@@ -118,7 +115,7 @@ public class DocumentServiceImpl implements DocumentService {
 	    // AREAS
 
 	    if (document.getAreaIds() != null) {
-	        existing.setAreas(resolveAreas(document.getAreaIds()));
+	        existing.setAreas(resolveAreas(document.getAreaIds(), existing.getOrganization().getId()));
 	    }
 
 	    DocumentStored saved =
@@ -127,36 +124,21 @@ public class DocumentServiceImpl implements DocumentService {
 	    return mapper.toResponse(saved);
 	}
 
-	// callerAreaId == null (admin general) => sin restricción. Si no, el documento debe
-	// tener asignada esa área explícitamente (un AREA_ADMIN no puede tocar documentos
-	// globales ni de otras áreas).
-	// Aplica a todos los roles (incluido ADMIN): ningún documento de otra organización
-	// se puede modificar ni borrar.
-	private void assertOrganizationOwnership(DocumentStored document, Long callerOrganizationId) {
-	    if (document.getOrganization() == null
-	            || !document.getOrganization().getId().equals(callerOrganizationId)) {
-	        throw new AccessDeniedException("Document does not belong to the authenticated user's organization");
-	    }
-	}
-
-	private void assertAreaOwnership(DocumentStored document, Long callerAreaId) {
-	    if (callerAreaId == null) {
-	        return;
-	    }
-	    boolean owns = document.getAreas() != null
-	            && document.getAreas().stream().anyMatch(a -> a.getId().equals(callerAreaId));
-	    if (!owns) {
-	        throw new AccessDeniedException("AREA_ADMIN cannot modify a document outside their area");
-	    }
-	}
-
-	private Set<Area> resolveAreas(List<Long> areaIds) {
+	// Las áreas asignadas a un documento tienen que ser de la misma organización que el
+	// documento (el SUPER_ADMIN carga documentos para cualquier organización, así que no
+	// alcanza con validar contra la organización del que llama).
+	private Set<Area> resolveAreas(List<Long> areaIds, Long organizationId) {
 	    if (areaIds == null || areaIds.isEmpty()) {
 	        return new HashSet<>();
 	    }
 	    Set<Area> areas = new HashSet<>(areaRepo.findAllById(areaIds));
 	    if (areas.size() != new HashSet<>(areaIds).size()) {
 	        throw new RuntimeException("One or more areaIds not found");
+	    }
+	    boolean allInOrganization = areas.stream().allMatch(a -> a.getOrganization() != null
+	            && a.getOrganization().getId().equals(organizationId));
+	    if (!allInOrganization) {
+	        throw new AccessDeniedException("One or more areas do not belong to the document's organization");
 	    }
 	    return areas;
 	}
@@ -209,12 +191,9 @@ public class DocumentServiceImpl implements DocumentService {
 
 	@Override
 	@Transactional
-	public void delete(Long id, Long callerOrganizationId, Long callerAreaId) {
+	public void delete(Long id) {
 		DocumentStored document = documentRepository.findById(id)
 				.orElseThrow(() -> new RuntimeException("Document not found: " + id));
-
-		assertOrganizationOwnership(document, callerOrganizationId);
-		assertAreaOwnership(document, callerAreaId);
 
 		chunkRepository.deleteByDocumentId(id);
 
@@ -298,7 +277,7 @@ public class DocumentServiceImpl implements DocumentService {
 		                .orElseThrow(() ->
 		                        new RuntimeException("Status not found"));
 
-		        Set<Area> areas = resolveAreas(areaIds);
+		        Set<Area> areas = resolveAreas(areaIds, organizationId);
 
 		        Organization organization =
 		                organizationRepo.findById(organizationId)
