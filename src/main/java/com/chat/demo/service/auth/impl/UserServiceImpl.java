@@ -10,6 +10,7 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import com.chat.demo.dto.AdminUpdateUserRequest;
 import com.chat.demo.dto.ChangePasswordRequest;
 import com.chat.demo.dto.UpdateProfileRequest;
 import com.chat.demo.dto.UserRequest;
@@ -96,12 +97,22 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    public void updateUser(Long id, String username, String email, String pass, Long areaId, Set<Long> rolesId) {
+    public void updateUser(Long id, AdminUpdateUserRequest request) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
-        user.setUserName(username);
-        user.setEmail(email);
+        String pass = request.getPassword();
+        Long areaId = request.getAreaId();
+        Set<Long> rolesId = request.getRolesId();
+
+        user.setUserName(request.getUserName());
+        user.setEmail(request.getEmail());
+        if (request.getLastName() != null) {
+            user.setLastName(request.getLastName());
+        }
+        if (request.getEnabled() != null) {
+            user.setEnabled(request.getEnabled());
+        }
         if (pass != null && !pass.isBlank()) {
             user.setPassword(passwordEncoder.encode(pass));
         }

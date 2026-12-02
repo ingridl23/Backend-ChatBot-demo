@@ -136,8 +136,7 @@ public class UserController {
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public UserResponse updateUser(@PathVariable Long id, @Valid @RequestBody AdminUpdateUserRequest request) {
-        userService.updateUser(id, request.getUserName(), request.getEmail(), request.getPassword(),
-                request.getAreaId(), request.getRolesId());
+        userService.updateUser(id, request);
         return userMapper.toResponse(userService.getUserById(id)
                 .orElseThrow(() -> new RuntimeException("User not found")));
     }

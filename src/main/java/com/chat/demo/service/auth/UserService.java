@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import com.chat.demo.dto.AdminUpdateUserRequest;
 import com.chat.demo.dto.ChangePasswordRequest;
 import com.chat.demo.dto.UpdateProfileRequest;
 import com.chat.demo.dto.UserRequest;
@@ -23,7 +24,7 @@ public interface UserService {
 	    Optional<User> getUserById(Long id);
 
 	    void deleteUser(Long id);
-	    void updateUser(Long id, String username, String email, String pass, Long areaId, Set<Long> rolesId);
+	    void updateUser(Long id, AdminUpdateUserRequest request);
 
 	    User updateProfile(Long id, UpdateProfileRequest request);
 	    void changePassword(Long id, ChangePasswordRequest request);
