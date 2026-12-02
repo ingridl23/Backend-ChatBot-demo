@@ -65,8 +65,9 @@ public class ConversationController {
 
 	// crear, guardar o comenzar conversación: siempre a nombre del usuario autenticado
 
+	// Mismos roles que /api/chat/**: sin conversación propia no se puede usar el chat.
 	@PostMapping
-	@PreAuthorize("hasAnyRole('USER','ADMIN')")
+	@PreAuthorize("hasAnyRole('USER','ADMIN','AREA_ADMIN')")
 	public ConversationRequest saveConversation(@RequestBody ConversationRequest request,
 			Authentication authentication) {
 		request.setUserId(currentUser(authentication).getId());
@@ -134,7 +135,7 @@ public class ConversationController {
 	// cerrar o terminar conversación
 
 	@PatchMapping("close/{id}")
-	@PreAuthorize("hasAnyRole('ADMIN','USER')")
+	@PreAuthorize("hasAnyRole('ADMIN','USER','AREA_ADMIN')")
 	public void closeConversation(@PathVariable Long id, Authentication authentication) {
 		User user = currentUser(authentication);
 		if (isAdmin(authentication)) {
