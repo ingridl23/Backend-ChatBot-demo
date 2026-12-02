@@ -20,7 +20,8 @@ public class MessageRequest {
     @NotBlank
     private String content;
     private String metadata;
-    @NotNull
+    // Solo de salida: al crear un mensaje el servidor asigna el tipo "user"
+    // e ignora el valor recibido en el body.
     private Long senderTypeId;
     @NotNull
     private Long conversationId;

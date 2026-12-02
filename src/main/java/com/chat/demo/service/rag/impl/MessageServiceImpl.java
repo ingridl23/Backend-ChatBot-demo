@@ -22,6 +22,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class MessageServiceImpl implements MessageService {
 
+    public static final String USER_SENDER_TYPE = "user";
+
     private final MessageRepository mensajeRepo;
     private final MessageMapper mapper;
     private final UserRepository userRepository;
@@ -36,8 +38,12 @@ public class MessageServiceImpl implements MessageService {
         Conversation conversation = conversationRepository.findById(message.getConversationId())
                 .orElseThrow(() -> new RuntimeException("Conversation not found"));
 
-        SenderType senderType = senderTypeRepository.findById(message.getSenderTypeId())
-                .orElseThrow(() -> new RuntimeException("SenderType not found"));
+        // El tipo de emisor lo decide el servidor: los mensajes creados por la API siempre
+        // son del usuario. Se ignora senderTypeId del body para que un cliente no pueda
+        // guardar mensajes haciéndose pasar por el bot/sistema.
+        SenderType senderType = senderTypeRepository.findByNameIgnoreCase(USER_SENDER_TYPE)
+                .orElseThrow(() -> new RuntimeException(
+                        "SenderType '" + USER_SENDER_TYPE + "' not found in sender_types"));
 
         Message entity = mapper.toEntity(message);
         entity.setUser(user);
