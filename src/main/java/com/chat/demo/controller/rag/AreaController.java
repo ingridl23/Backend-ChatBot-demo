@@ -3,6 +3,7 @@ package com.chat.demo.controller.rag;
 import java.util.List;
 
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -76,11 +77,23 @@ public class AreaController {
         return areaMapper.toResponse(areaServ.update(id, area));
     }
 
+    // Áreas de la propia organización. El SUPER_ADMIN puede pedir las de otra con
+    // organizationId (para asignar áreas a los documentos que carga en ella).
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN','AREA_ADMIN','USER')")
-    public List<AreaResponse> getAreas(Authentication authentication) {
+    @PreAuthorize("hasAnyRole('ADMIN','AREA_ADMIN','USER','SUPER_ADMIN')")
+    public List<AreaResponse> getAreas(
+            @RequestParam(value = "organizationId", required = false) Long organizationId,
+            Authentication authentication) {
         User caller = currentUser(authentication);
-        return areaServ.findByOrganization(caller.getOrganization().getId())
+        Long targetOrganizationId = caller.getOrganization().getId();
+        if (organizationId != null && !organizationId.equals(targetOrganizationId)) {
+            boolean superAdmin = caller.getRoles().stream().anyMatch(r -> "SUPER_ADMIN".equals(r.getName()));
+            if (!superAdmin) {
+                throw new AccessDeniedException("Organization does not belong to the authenticated user");
+            }
+            targetOrganizationId = organizationId;
+        }
+        return areaServ.findByOrganization(targetOrganizationId)
                 .stream()
                 .map(areaMapper::toResponse)
                 .toList();

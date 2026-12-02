@@ -71,7 +71,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/permissions/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
                         // Escritura de documentos solo SUPER_ADMIN (@PreAuthorize en DocumentController).
                         .requestMatchers("/api/documents/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN", "SUPER_ADMIN")
-                        .requestMatchers("/api/areas/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN")
+                        .requestMatchers("/api/areas/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN", "SUPER_ADMIN")
                         .requestMatchers("/api/chat/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN")
                         .anyRequest().authenticated()
                 )

@@ -25,6 +25,7 @@ public class OrganizationMapper {
 	    public OrganizationRequest toResponse(Organization entity) {
 
 	        OrganizationRequest dto = new OrganizationRequest();
+	        dto.setId(entity.getId());
 
 	        dto.setName(entity.getName());
 	        dto.setLogoUrl(entity.getLogoUrl());

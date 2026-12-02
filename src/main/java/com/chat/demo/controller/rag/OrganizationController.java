@@ -93,12 +93,15 @@ public class OrganizationController {
         return orgServ.findByDomain(domain);
     }
 
-    // Devuelve únicamente la organización del que llama (no hay caso de uso multi-tenant
-    // para listar organizaciones ajenas).
+    // El SUPER_ADMIN (Sistemas) ve todas las organizaciones (las necesita para elegir a cuál
+    // cargarle documentos); el resto, únicamente la propia.
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN','USER','AREA_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','USER','AREA_ADMIN','SUPER_ADMIN')")
     public List<OrganizationRequest> getOrganizations(Authentication authentication) {
         User caller = currentUser(authentication);
+        if (caller.getRoles().stream().anyMatch(r -> "SUPER_ADMIN".equals(r.getName()))) {
+            return orgServ.findAll();
+        }
         return orgServ.findById(caller.getOrganization().getId())
                 .map(List::of)
                 .orElse(List.of());
