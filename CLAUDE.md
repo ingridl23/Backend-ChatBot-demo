@@ -71,7 +71,7 @@ POST /api/documents/upload
   → RagService.ingestDocument()      # reads PDF, chunks with TokenTextSplitter
   → DocumentChunk saved to Postgres  # chunks stored in SQL (no vectors yet)
 
-POST /api/chat/ask  (and /api/chat/ask/stream, SSE)
+POST /api/chat/ask/stream  (SSE, what the front uses)  |  POST /api/chat/ask  (single JSON response)
   → ChatController.applyAuthenticatedScope()  # org/area/user taken from the JWT, never the body;
                                               # conversationId required and must be the caller's
   → ChatServiceImpl → RagServiceImpl.ask()/askStream()
