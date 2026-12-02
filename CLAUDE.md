@@ -38,6 +38,13 @@ SUPER_ADMIN_USERNAME=<user>  # optional: user granted SUPER_ADMIN on startup (de
 # Future: OPENAI_API_KEY=<key>
 ```
 
+## Front-end
+
+Separate repo (React 19 + Vite + TanStack Query + axios), locally at `C:\laragon\www\chat-bot-front-end-demo` (`origin`: `chat-bot-front-end-demo`, branch `main`); `VITE_API_URL=http://localhost:8080/api`. Backend changes to permissions or request bodies usually need a matching front change:
+- `src/context/AuthContext.jsx` derives `isAdmin` / `isAreaAdmin` / `isSuperAdmin` / `isStaff` from `/api/users/me` (`roles` is a list of names) and hides actions the backend would reject with 403.
+- `src/pages/Chat.jsx` creates a conversation (`POST /api/conversation`) on the first question, stores its id per user in localStorage, sends it as `conversationId`, and recreates it once on 403.
+- `src/services/api.js` `getErrorMessage` reads the `error` field of `GlobalExceptionHandler` responses.
+
 ## Architecture
 
 ### Multi-tenant Domain Model
@@ -122,10 +129,11 @@ Roles are stored in `users_roles` join table; `CustomUserDetails` exposes them a
 - `ADMIN` — admin of one organization. Can **add** members to their own organization (never with the SUPER_ADMIN role), list members, manage areas/FAQs/integrations/AI settings and edit their organization's data and branding. **Cannot** edit or delete users, modify documents, or manage roles/permissions/organizations.
 - `SUPER_ADMIN` — the Sistemas/cómputos department; platform-wide, across all organizations. Only role that can: upload/create/edit/delete documents (optional `organizationId` on upload/create, defaults to its own), edit/delete users (`GET /api/users?organizationId=X` to list another org), create/rename/delete roles and permissions (ADMIN can only read them), and create/delete organizations. Also reads documents of any organization. In practice the user keeps `ADMIN` too (chat/areas still require ADMIN/USER/AREA_ADMIN).
 - The first SUPER_ADMIN is granted by `SuperAdminSeedRunner` from `app.super-admin.username` (`SUPER_ADMIN_USERNAME`); an ADMIN can never assign that role.
+- **User edit (`PUT /api/users/{id}`, SUPER_ADMIN) replaces the whole role set** with `rolesId`, so clients must send every role the user should keep (the front's edit modal uses checkboxes pre-filled with all current roles). `UserServiceImpl.updateUser` takes the full `AdminUpdateUserRequest`; `lastName`, `enabled`, `password`, `areaId` and `rolesId` are optional (null = unchanged).
 
 **Tenant/ownership scoping is enforced in the controllers**, on top of role checks. The principal is `CustomUserDetails` (`getUser()` gives the `User` with organization/area loaded):
 - **Never trust tenant or owner IDs from the request body.** `organizationId`, `areaId` and `userId` are overwritten from the authenticated user (e.g. `ChatController.applyAuthenticatedScope()`, `ConversationController`/`MessageController` POST).
-- **Conversations:** a USER only accesses their own (`ConversationService.isOwnedBy`); an ADMIN only those of users in their organization (`belongsToOrganization`). A conversation can't be reassigned to a user of another organization.
+- **Conversations:** a USER only accesses their own (`ConversationService.isOwnedBy`); an ADMIN only those of users in their organization (`belongsToOrganization`). A conversation can't be reassigned to a user of another organization. Creating and closing them is allowed for USER, ADMIN and AREA_ADMIN — the same roles as `/api/chat/**`, since every chat question needs a conversation of the caller.
 - **Messages:** access follows the message's conversation (same USER/ADMIN rule, via `MessageService.isOwnedBy`/`belongsToOrganization`). Title and per-user lookups are scoped the same way.
 - **Documents:** every read goes through `DocumentController.isVisibleTo()`: SUPER_ADMIN sees all organizations, ADMIN its whole organization, USER/AREA_ADMIN only global docs (no areas) plus their own area's — or only global ones if they have no area (same rule as the chat retrieval). Areas assigned to a document must belong to the document's organization (`DocumentServiceImpl.resolveAreas`).
 - **FAQs and integrations:** every endpoint is limited to the caller's organization (`belongsToOrganization`); `save()` takes the organization from the token. Integrations hold per-org credentials (`apiKey`, `baseUrl`).
