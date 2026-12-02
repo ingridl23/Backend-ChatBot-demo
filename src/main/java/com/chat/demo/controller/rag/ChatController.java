@@ -29,6 +29,28 @@ public class ChatController {
     private static final Logger log = LoggerFactory.getLogger(ChatController.class);
     @PostMapping("/ask")
     public ChatResponse ask(@RequestBody ChatRequest request, Authentication authentication) {
+        applyAuthenticatedScope(request, authentication);
+        try {
+            return chatService.ask(request);
+        } catch (Exception e) {
+            log.error("Error en /ask: {}", e.getMessage(), e);
+            throw e;
+        }
+    }
+
+    @PostMapping(value = "/ask/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PreAuthorize("hasAnyRole('ADMIN','USER','AREA_ADMIN')")
+    public Flux<String> askStream(@RequestBody ChatRequest request, Authentication authentication) {
+        applyAuthenticatedScope(request, authentication);
+        return chatService.askStream(request);
+    }
+
+    /**
+     * Reemplaza userId, organizationId y areaId del body por los del usuario autenticado
+     * (token JWT). Nunca se confía en los valores enviados por el cliente: de lo contrario
+     * cualquier usuario logueado podría consultar la documentación de otra organización/área.
+     */
+    private void applyAuthenticatedScope(ChatRequest request, Authentication authentication) {
         CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
         User user = userDetails.getUser();
 
@@ -36,23 +58,8 @@ public class ChatController {
             throw new RuntimeException("Authenticated user has no organization assigned");
         }
 
-        // Override any client-provided values with the authenticated user's actual data
         request.setUserId(user.getId());
         request.setOrganizationId(user.getOrganization().getId());
         request.setAreaId(user.getArea() != null ? user.getArea().getId() : null);
-        try {
-            return chatService.ask(request);
-        } catch (Exception e) {
-            log.error("Error en /ask: {}", e.getMessage(), e);
-            throw e;
-        }
-       // return chatService.ask(request);
-    }
-    
-    @PostMapping(value = "/ask/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    @PreAuthorize("hasAnyRole('ADMIN','USER','AREA_ADMIN')")
-    public Flux<String> askStream(@RequestBody ChatRequest request) {
-        // ... override de userId/orgId con datos del token (igual que ask)
-        return chatService.askStream(request);
     }
 }
