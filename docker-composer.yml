@@ -18,5 +18,19 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
+  # Embeddings gratis para RAG_RETRIEVAL_MODE=VECTOR. Opcional, solo arranca con:
+  #   docker compose -f docker-composer.yml --profile embeddings up -d
+  #   docker exec chatbot-ollama ollama pull nomic-embed-text
+  ollama:
+    image: ollama/ollama
+    container_name: chatbot-ollama
+    profiles: ["embeddings"]
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
 volumes:
   postgres_data:
+  ollama_data:

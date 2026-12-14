@@ -30,4 +30,25 @@ public interface DocumentRepository extends JpaRepository<DocumentStored, Long>{
 	            @Param("organizationId") Long organizationId,
 	            @Param("areaId") Long areaId);
 
+	    // Ids de los documentos que el chat puede usar para un usuario: los mismos criterios que
+	    // arriba. El retrieval vectorial filtra por estos ids, así el permiso por área sale
+	    // siempre de la base y no de una copia en los metadatos de vector_store.
+	    @Query("""
+	        SELECT d.id FROM DocumentStored d
+	        WHERE d.organization.id = :organizationId
+	          AND ( d.areas IS EMPTY
+	                OR EXISTS (SELECT a FROM d.areas a WHERE a.id = :areaId) )
+	        """)
+	    List<Long> findIdsByOrganizationAndAreaOrGlobal(
+	            @Param("organizationId") Long organizationId,
+	            @Param("areaId") Long areaId);
+
+	    // Solo documentos globales (para usuarios sin área asignada).
+	    @Query("""
+	        SELECT d.id FROM DocumentStored d
+	        WHERE d.organization.id = :organizationId
+	          AND d.areas IS EMPTY
+	        """)
+	    List<Long> findIdsByOrganizationGlobalOnly(@Param("organizationId") Long organizationId);
+
 }

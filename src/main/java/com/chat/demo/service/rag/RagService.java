@@ -80,6 +80,11 @@ public interface RagService {
    // void ingestDocument(String filePath);
     void ingestDocument(Long documentId);
 
+    // Regenera vector_store a partir de los DocumentChunk guardados (sin volver a leer los PDF).
+    // Necesario al pasar a app.rag.retrieval-mode=VECTOR o al cambiar de modelo de embeddings.
+    // Devuelve la cantidad de chunks indexados. Falla si el modo vectorial está desactivado.
+    int reindexVectors();
+
     List<Document> searchRelevantChunks(String question, Long organizationId, Long areaId);
 
     String buildContext(List<Document> docs);

@@ -11,6 +11,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import com.chat.demo.guardrail.GuardrailViolationException;
+
 import java.time.LocalDateTime;
 import java.util.Map;
 
@@ -41,6 +43,11 @@ public class GlobalExceptionHandler {
                 .findFirst()
                 .orElse("Validation error");
         return error(HttpStatus.BAD_REQUEST, message);
+    }
+
+    @ExceptionHandler(GuardrailViolationException.class)
+    public ResponseEntity<Map<String, Object>> handleGuardrail(GuardrailViolationException e) {
+        return error(HttpStatus.BAD_REQUEST, e.getMessage());
     }
 
     @ExceptionHandler(RuntimeException.class)
