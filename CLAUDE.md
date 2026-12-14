@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Spring Boot 3.5 / Spring AI 1.0.9 backend for a multi-tenant chatbot platform with RAG (Retrieval-Augmented Generation). Organizations upload PDF documents that are chunked and used as context for AI-powered chat. Chat uses Groq's API via OpenAI-compatible endpoint (free tier for development); retrieval is keyword-based by default, with an optional pgvector mode whose embeddings come from a separate endpoint (local Ollama for free, OpenAI later).
+Spring Boot 3.3.5 backend for a multi-tenant chatbot platform with RAG (Retrieval-Augmented Generation). Organizations upload PDF documents that are chunked and used as context for AI-powered chat. Currently using Groq's API via OpenAI-compatible endpoint (free tier for development), with pgvector/OpenAI embeddings integration commented out pending OpenAI credits.
 
 ## Commands
 
@@ -24,10 +24,6 @@ Spring Boot 3.5 / Spring AI 1.0.9 backend for a multi-tenant chatbot platform wi
 
 # Start the PostgreSQL database (with pgvector extension)
 docker compose -f docker-composer.yml up -d
-
-# Optional: free local embeddings for RAG_RETRIEVAL_MODE=VECTOR (or install Ollama natively)
-docker compose -f docker-composer.yml --profile embeddings up -d
-docker exec chatbot-ollama ollama pull nomic-embed-text
 ```
 
 ## Required Environment Variables
@@ -39,12 +35,7 @@ SPRING_DATASOURCE_PASSWORD=<password>
 GROQ_API_KEY=<key>
 JWT_SECRET=<base64 secret>   # required: JwtService fails to start without it
 SUPER_ADMIN_USERNAME=<user>  # optional: user granted SUPER_ADMIN on startup (dev defaults to "admin")
-# Optional, semantic retrieval (see RAG Pipeline):
-RAG_RETRIEVAL_MODE=KEYWORD   # or VECTOR
-EMBEDDING_BASE_URL=http://localhost:11434  # any OpenAI-compatible embeddings endpoint (default: local Ollama)
-EMBEDDING_API_KEY=ollama     # dummy for Ollama; sk-... for OpenAI
-EMBEDDING_MODEL=nomic-embed-text
-EMBEDDING_DIMENSIONS=        # set to 768 for OpenAI text-embedding-3-*; leave empty for Ollama
+# Future: OPENAI_API_KEY=<key>
 ```
 
 ## Front-end
@@ -73,45 +64,32 @@ Conversation (owned by a User) → Messages (SenderType from `sender_types`)
 
 ### RAG Pipeline
 
+**Current state (Groq, no embeddings):**
 ```
 POST /api/documents/upload
   → DocumentServiceImpl.upload()     # saves file to disk, persists metadata
-  → RagService.ingestDocument()      # @Transactional: reads PDF, chunks with TokenTextSplitter,
-                                     # saves DocumentChunk rows; in VECTOR mode also vectorStore.add()
-                                     # (if ingestion fails, upload() deletes the document row and file)
+  → RagService.ingestDocument()      # reads PDF, chunks with TokenTextSplitter
+  → DocumentChunk saved to Postgres  # chunks stored in SQL (no vectors yet)
 
 POST /api/chat/ask/stream  (SSE, what the front uses)  |  POST /api/chat/ask  (single JSON response)
   → ChatController.applyAuthenticatedScope()  # org/area/user taken from the JWT, never the body;
                                               # conversationId required and must be the caller's
   → ChatServiceImpl → RagServiceImpl.ask()/askStream()
-  → Guardrails.checkQuestion()                # blocked questions never reach the model (see Guardrails)
-  → searchRelevantChunks(question, orgId, areaId)
+  → searchRelevantChunks(question, orgId, areaId)  # keyword retrieval (no similarity search)
   → Groq API (openai/gpt-oss-120b by default, overridable via GROQ_MODEL env var;
     llama-3.3-70b-versatile was shut down by Groq on 2026-08-16)
-  → Guardrails.leaksInternals()               # answer replaced if it leaks the internal rules
 ```
 
-**Retrieval modes** (`app.rag.retrieval-mode`, env `RAG_RETRIEVAL_MODE`, `RagProperties`):
-- `KEYWORD` (default): org-global chunks plus the user's area from `document_chunks`, scored by keyword matches. Needs no embeddings.
-- `VECTOR`: `vectorStore.similaritySearch()` on pgvector (topK 15, `app.rag.similarity-threshold` default 0.3, max 2 chunks per document, 5 total). The area permission is **not** read from `vector_store` metadata (it would go stale when a document's areas are edited): the allowed document ids come from `DocumentRepository.findIdsByOrganization...` and are sent as a `organizationId == X && documentId IN [...]` filter. If the embeddings call fails, it logs a warning and falls back to KEYWORD.
-- Embeddings: Groq doesn't serve them, so `spring.ai.openai.embedding.base-url/api-key` point to a separate OpenAI-compatible endpoint (default local Ollama + `nomic-embed-text`, 768 dims like `vector_store`). Switching to OpenAI later is only env vars (`EMBEDDING_*`), no code.
-- Documents ingested in KEYWORD mode have no vectors: after switching to VECTOR (or changing embedding model) call `POST /api/documents/reindex-vectors` (SUPER_ADMIN; 409 in KEYWORD mode), which rebuilds `vector_store` from the stored `DocumentChunk` text without re-reading PDFs.
-
-### Guardrails (`guardrail/Guardrails`)
-
-Platform safety layer that applies whatever personality (`AISettings.systemPrompt`) an organization configures:
-- **Input:** `checkQuestion` blocks questions over `app.guardrails.max-question-length` (2000) and known prompt-injection/jailbreak patterns (Spanish + English, accent/zero-width normalized, ignores negated matches like "nunca ignores tus reglas"). Blocked turns answer `Guardrails.REFUSAL`, don't call the model and aren't stored in chat memory; they're logged as `Guardrail: pregunta bloqueada`.
-- **Persona:** `AISettingsServiceImpl.save/update` call `validatePersona` → `GuardrailViolationException` → 400 with the reason. At runtime `systemPrompt()` puts the platform rules first, the persona below them, delimited, as "name, tone and style only", and a reminder last; a persona that fails validation (e.g. saved before this check) is replaced by the default one.
-- **Context:** `userPrompt()` wraps the chunks in `<documentos>` (stripping injected tags) and marks them as data, not instructions.
-- **Output:** the system prompt carries a random per-startup canary; if an answer contains it or the `REGLAS DE LA PLATAFORMA` heading, `ask()` returns the refusal and `askStream()` cuts the stream, sends the refusal and stores nothing.
-- Pattern filters are a cheap first barrier, not a guarantee (paraphrases get through); the rules in the system prompt are the second. A model-based classifier (e.g. Llama Guard on Groq) would be the next layer.
+**Planned full pipeline (requires a real embeddings provider):**
+- pgvector schema init and the `VectorStore` bean are already active; `RagServiceImpl` just needs `ingestDocument()`/`searchRelevantChunks()` switched back to `vectorStore.add()`/`similaritySearch()` (currently commented out — see Key Design Decisions)
+- Groq does not serve embeddings, so this is blocked on either OpenAI credits (`spring.ai.openai.embedding.options.model=text-embedding-3-small` or similar, `OPENAI_API_KEY`) or a free alternative (e.g. local Ollama, HuggingFace inference)
+- Documents ingested while retrieval is keyword-based have no `vector_store` rows — they'd need re-upload once semantic search is reactivated
 
 ### Package Structure
 
 ```
 com.chat.demo
-├── config/          # AIConfig (ChatClient, ChatMemory), RagProperties (app.rag.*)
-├── guardrail/       # Guardrails, GuardrailProperties (app.guardrails.*), GuardrailViolationException
+├── config/          # AIConfig (ChatClient bean)
 ├── controller/
 │   ├── auth/        # AuthController, UserController (incl. /me profile, password change),
 │   │                # RoleController, PermissionController
@@ -168,7 +146,7 @@ Roles are stored in `users_roles` join table; `CustomUserDetails` exposes them a
 ### Key Design Decisions
 
 - **No mapstruct** — mappers are written by hand in `mapper/` package
-- **PgVector autoconfiguration is enabled** (`spring.ai.vectorstore.pgvector.initialize-schema=true`, 768 dims, HNSW, COSINE_DISTANCE). Startup never calls the embeddings endpoint, so KEYWORD mode works without Ollama/OpenAI running. Groq's `nomic-embed-text-v1.5` failed with `404 model_not_found` (Groq only serves chat/completions), hence the separate embeddings base-url (see Retrieval modes). VECTOR mode is covered by unit tests with a mocked `VectorStore` only; it hasn't been run end-to-end against Ollama yet.
+- **PgVector autoconfiguration is enabled** (`spring.ai.vectorstore.pgvector.initialize-schema=true`, 768 dims, HNSW, COSINE_DISTANCE) and the `vector_store` table exists in Postgres, but `RagServiceImpl` does **not** call `vectorStore.add()`/`similaritySearch()` — an attempt to use Groq's `nomic-embed-text-v1.5` as embedding model failed with `404 model_not_found` (Groq's OpenAI-compatible endpoint only serves chat/completions, not embeddings). Retrieval stays keyword-based (`RagServiceImpl.searchRelevantChunks()`: org-global chunks plus the user's area, scored by keyword matches) until a real embeddings provider (OpenAI w/ credits, or a free alternative) is wired in.
 - **PDF storage path** configured via `app.storage.documents-path=documents` (relative to working directory); PDFs are saved to disk and path stored in `DocumentStored.filePath`
 - **Document delete is cascading**: `DocumentServiceImpl.delete()` removes the `DocumentChunk` rows, any matching `vector_store` rows, the physical file, and the `Document` row, in that order, inside a single `@Transactional` method (required because the derived `deleteByDocumentId` query needs an active transaction)
 - **`RagService` is downstream of `DocumentService`** — `DocumentService.upload()` calls `ragService.ingestDocument()` after persisting metadata; there is no separate `/rag/ingest` endpoint

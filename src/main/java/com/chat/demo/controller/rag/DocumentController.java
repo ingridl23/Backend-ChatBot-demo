@@ -1,10 +1,6 @@
 package com.chat.demo.controller.rag;
 
 import java.util.List;
-import java.util.Map;
-
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -31,7 +27,6 @@ import com.chat.demo.model.User;
 import com.chat.demo.service.auth.CustomUserDetails;
 
 import com.chat.demo.service.rag.DocumentService;
-import com.chat.demo.service.rag.RagService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -49,7 +44,6 @@ public class DocumentController {
 
 	private static final Logger log = LoggerFactory.getLogger(DocumentController.class);
 	private final DocumentService docServ;
-	private final RagService ragService;
 
 	private User currentUser(Authentication authentication) {
 		CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
@@ -199,21 +193,6 @@ public class DocumentController {
 		  @PreAuthorize("hasRole('SUPER_ADMIN')")
 		  public void deleteDocumentation(@PathVariable Long id) {
 			  docServ.delete(id);
-		  }
-
-		  // Regenera los embeddings de todos los documentos a partir de sus chunks guardados.
-		  // Se usa una vez al activar app.rag.retrieval-mode=VECTOR (los documentos cargados en
-		  // modo KEYWORD no tienen vectores) o al cambiar de modelo de embeddings.
-		  @PostMapping("/reindex-vectors")
-		  @PreAuthorize("hasRole('SUPER_ADMIN')")
-		  public ResponseEntity<Map<String, Object>> reindexVectors() {
-			  try {
-				  return ResponseEntity.ok(Map.of("indexedChunks", ragService.reindexVectors()));
-			  } catch (IllegalStateException e) {
-				  return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
-						  "status", HttpStatus.CONFLICT.value(),
-						  "error", e.getMessage()));
-			  }
 		  }
 
 		  // subir un PDF. organizationId es opcional: si no se indica, el documento queda

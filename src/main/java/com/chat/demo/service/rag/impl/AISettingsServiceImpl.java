@@ -5,7 +5,6 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 import com.chat.demo.dto.AISettingsRequest;
-import com.chat.demo.guardrail.Guardrails;
 import com.chat.demo.mapper.AISettingsMapper;
 import com.chat.demo.model.AISettings;
 import com.chat.demo.model.Area;
@@ -25,7 +24,6 @@ public class AISettingsServiceImpl implements AISettingsService{
 	private final AISettingsMapper mapper;
 	private final OrganizationRepository organizationRepository;
 	private final AreaRepository areaRepository;
-	private final Guardrails guardrails;
 
 	private Area resolveArea(Long areaId, Long organizationId) {
 		if (areaId == null) {
@@ -57,9 +55,6 @@ public class AISettingsServiceImpl implements AISettingsService{
 
 	@Override
 	public AISettingsRequest save(AISettingsRequest settings) {
-		// La personalidad la escribe el ADMIN desde el panel: no puede anular las reglas de
-		// seguridad de la plataforma (400). En el chat, igual queda debajo de esas reglas.
-		guardrails.validatePersona(settings.getSystemPrompt());
 
 		Organization organization = organizationRepository.findById(settings.getOrganizationId())
 				.orElseThrow(() -> new RuntimeException("Organization not found"));
@@ -85,7 +80,6 @@ public class AISettingsServiceImpl implements AISettingsService{
 
 	@Override
 	public AISettingsRequest update(Long id, AISettingsRequest settings) {
-		guardrails.validatePersona(settings.getSystemPrompt());
 
 		AISettings entity = aiSettingsRepository.findById(id)
 		        .orElseThrow(() ->

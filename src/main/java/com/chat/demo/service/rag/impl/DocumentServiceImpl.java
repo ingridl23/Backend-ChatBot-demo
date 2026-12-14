@@ -310,15 +310,7 @@ public class DocumentServiceImpl implements DocumentService {
 		                documentRepository.save(document);
 		        log.info("Document saved with id={}", saved.getId());
 
-		        try {
-		            ragService.ingestDocument(saved.getId());
-		        } catch (RuntimeException ingestError) {
-		            // ingestDocument es transaccional (no deja chunks a medias): sin esto quedaría
-		            // un documento listado que el chat nunca puede usar.
-		            documentRepository.deleteById(saved.getId());
-		            Files.deleteIfExists(filePath);
-		            throw ingestError;
-		        }
+		        ragService.ingestDocument(saved.getId());
 		        log.info("RAG ingestion completed for documentId={}", saved.getId());
 
 		        return mapper.toResponse(saved);
