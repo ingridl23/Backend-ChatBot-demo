@@ -26,6 +26,7 @@ import com.chat.demo.config.RagProperties;
 import com.chat.demo.dto.ChatRequest;
 import com.chat.demo.guardrail.GuardrailProperties;
 import com.chat.demo.guardrail.Guardrails;
+import com.chat.demo.guardrail.PromptGuardClassifier;
 import com.chat.demo.repository.DocumentChunkRepository;
 import com.chat.demo.repository.DocumentRepository;
 import com.chat.demo.service.rag.AISettingsService;
@@ -59,7 +60,8 @@ class RagServiceImplStreamMemoryTest {
 
         // Repositorios y AISettings mockeados: sin chunks (contexto vacío) y sin config de IA
         // (se usa el prompt por defecto).
-        guardrails = new Guardrails(new GuardrailProperties(2000, 4000));
+        guardrails = new Guardrails(new GuardrailProperties(2000, 4000, GuardrailProperties.PromptGuard.disabled()),
+                PromptGuardClassifier.disabled());
         service = new RagServiceImpl(mock(VectorStore.class), chatClient, mock(DocumentRepository.class),
                 mock(DocumentChunkRepository.class), mock(AISettingsService.class), chatMemory, guardrails,
                 new RagProperties(RagProperties.RetrievalMode.KEYWORD, 0.3));

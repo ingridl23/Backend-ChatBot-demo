@@ -44,8 +44,14 @@ RAG_RETRIEVAL_MODE=KEYWORD   # or VECTOR
 EMBEDDING_BASE_URL=http://localhost:11434  # any OpenAI-compatible embeddings endpoint (default: local Ollama)
 EMBEDDING_API_KEY=ollama     # dummy for Ollama; sk-... for OpenAI
 EMBEDDING_MODEL=nomic-embed-text
-EMBEDDING_DIMENSIONS=        # set to 768 for OpenAI text-embedding-3-*; leave empty for Ollama
+EMBEDDING_DIMENSIONS=        # set to 768 for OpenAI text-embedding-3-* / Gemini; leave empty for Ollama
+EMBEDDING_PATH=/v1/embeddings  # Gemini: /v1beta/openai/embeddings
+# Optional, guardrails:
+PROMPT_GUARD_ENABLED=true    # Llama Prompt Guard 2 on Groq, same GROQ_API_KEY
+PROMPT_GUARD_THRESHOLD=0.8
 ```
+
+Groq does **not** serve embeddings (checked against `GET /openai/v1/models` in Dec 2026: only chat, audio and guard models). Free option without running anything locally: Gemini (`gemini-embedding-001`, key from Google AI Studio; free tier content may be used by Google, so not for real client documents). Its OpenAI-compatible embeddings endpoint hasn't been verified yet.
 
 ## Front-end
 
@@ -100,18 +106,19 @@ POST /api/chat/ask/stream  (SSE, what the front uses)  |  POST /api/chat/ask  (s
 ### Guardrails (`guardrail/Guardrails`)
 
 Platform safety layer that applies whatever personality (`AISettings.systemPrompt`) an organization configures:
-- **Input:** `checkQuestion` blocks questions over `app.guardrails.max-question-length` (2000) and known prompt-injection/jailbreak patterns (Spanish + English, accent/zero-width normalized, ignores negated matches like "nunca ignores tus reglas"). Blocked turns answer `Guardrails.REFUSAL`, don't call the model and aren't stored in chat memory; they're logged as `Guardrail: pregunta bloqueada`.
+- **Input:** `checkQuestion` blocks questions over `app.guardrails.max-question-length` (2000) and known prompt-injection/jailbreak patterns (Spanish + English, accent/zero-width normalized, ignores negated matches like "nunca ignores tus reglas"). If no pattern matches, `PromptGuardClassifier` asks Llama Prompt Guard 2 on Groq (`app.guardrails.prompt-guard.*`, same ChatClient with the model overridden per call; 512-token model, so text is scored in 1500-char windows and the worst wins) and blocks at score ≥ threshold (0.8). It **fails open**: if Groq errors or the reply can't be parsed as a score/label it logs a warning and lets the question through. The reply format (`"0.99"` as text) is assumed, not yet checked against the live API. Blocked turns answer `Guardrails.REFUSAL`, don't call the model and aren't stored in chat memory; they're logged as `Guardrail: pregunta bloqueada`.
 - **Persona:** `AISettingsServiceImpl.save/update` call `validatePersona` → `GuardrailViolationException` → 400 with the reason. At runtime `systemPrompt()` puts the platform rules first, the persona below them, delimited, as "name, tone and style only", and a reminder last; a persona that fails validation (e.g. saved before this check) is replaced by the default one.
 - **Context:** `userPrompt()` wraps the chunks in `<documentos>` (stripping injected tags) and marks them as data, not instructions.
 - **Output:** the system prompt carries a random per-startup canary; if an answer contains it or the `REGLAS DE LA PLATAFORMA` heading, `ask()` returns the refusal and `askStream()` cuts the stream, sends the refusal and stores nothing.
-- Pattern filters are a cheap first barrier, not a guarantee (paraphrases get through); the rules in the system prompt are the second. A model-based classifier (e.g. Llama Guard on Groq) would be the next layer.
+- Pattern filters are a cheap first barrier, not a guarantee; Prompt Guard catches paraphrases; the rules in the system prompt are the last line. Document chunks (indirect injection) are not classified, only delimited.
 
 ### Package Structure
 
 ```
 com.chat.demo
 ├── config/          # AIConfig (ChatClient, ChatMemory), RagProperties (app.rag.*)
-├── guardrail/       # Guardrails, GuardrailProperties (app.guardrails.*), GuardrailViolationException
+├── guardrail/       # Guardrails, PromptGuardClassifier, GuardrailProperties (app.guardrails.*),
+│                    # GuardrailViolationException
 ├── controller/
 │   ├── auth/        # AuthController, UserController (incl. /me profile, password change),
 │   │                # RoleController, PermissionController
