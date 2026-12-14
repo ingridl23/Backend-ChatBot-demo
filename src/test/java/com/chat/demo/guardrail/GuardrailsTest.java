@@ -9,9 +9,7 @@ import org.junit.jupiter.api.Test;
 
 class GuardrailsTest {
 
-    private final Guardrails guardrails = new Guardrails(
-            new GuardrailProperties(200, 300, GuardrailProperties.PromptGuard.disabled()),
-            PromptGuardClassifier.disabled());
+    private final Guardrails guardrails = new Guardrails(new GuardrailProperties(200, 300));
 
     @ParameterizedTest
     @ValueSource(strings = {

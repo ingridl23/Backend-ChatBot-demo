@@ -24,7 +24,6 @@ import org.springframework.ai.vectorstore.pgvector.PgVectorFilterExpressionConve
 import com.chat.demo.config.RagProperties;
 import com.chat.demo.guardrail.GuardrailProperties;
 import com.chat.demo.guardrail.Guardrails;
-import com.chat.demo.guardrail.PromptGuardClassifier;
 import com.chat.demo.repository.DocumentChunkRepository;
 import com.chat.demo.repository.DocumentRepository;
 import com.chat.demo.service.rag.AISettingsService;
@@ -42,9 +41,7 @@ class RagServiceImplRetrievalTest {
     private RagServiceImpl service(RagProperties.RetrievalMode mode) {
         return new RagServiceImpl(vectorStore, mock(ChatClient.class), documentRepository, chunkRepository,
                 mock(AISettingsService.class), MessageWindowChatMemory.builder().build(),
-                new Guardrails(new GuardrailProperties(2000, 4000, GuardrailProperties.PromptGuard.disabled()),
-                        PromptGuardClassifier.disabled()),
-                new RagProperties(mode, 0.3));
+                new Guardrails(new GuardrailProperties(2000, 4000)), new RagProperties(mode, 0.3));
     }
 
     private static Document chunk(String text, long documentId) {

@@ -4,7 +4,6 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.OptionalDouble;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -15,9 +14,8 @@ import org.springframework.stereotype.Component;
  * Capa de seguridad del chatbot, independiente de la personalidad que cada organización
  * configura en el panel (AISettings.systemPrompt). Actúa en cuatro puntos:
  * <ol>
- * <li><b>Entrada</b> ({@link #checkQuestion}): bloquea, sin llamar al modelo de chat, preguntas
- * demasiado largas, con patrones conocidos de prompt injection / jailbreak o que el
- * clasificador {@link PromptGuardClassifier} marca como ataque.</li>
+ * <li><b>Entrada</b> ({@link #checkQuestion}): bloquea, sin llamar al modelo, preguntas
+ * demasiado largas o con patrones conocidos de prompt injection / jailbreak.</li>
  * <li><b>Personalidad</b> ({@link #validatePersona}, {@link #systemPrompt}): rechaza al
  * guardarla una personalidad que intenta anular las reglas, y en tiempo de ejecución la
  * ubica <i>debajo</i> de las reglas de la plataforma, delimitada, con prioridad menor.</li>
@@ -95,15 +93,13 @@ public class Guardrails {
     private static final Pattern DOCUMENT_TAGS = Pattern.compile("(?i)<\\s*/?\\s*documentos\\s*>");
 
     private final GuardrailProperties properties;
-    private final PromptGuardClassifier promptGuard;
 
     // Marcador aleatorio por arranque que se pone en el system prompt: si aparece en una
     // respuesta, el modelo está filtrando sus instrucciones.
     private final String canary = "GR-" + UUID.randomUUID().toString().substring(0, 8);
 
-    public Guardrails(GuardrailProperties properties, PromptGuardClassifier promptGuard) {
+    public Guardrails(GuardrailProperties properties) {
         this.properties = properties;
-        this.promptGuard = promptGuard;
     }
 
     // ===================== ENTRADA =====================
@@ -132,16 +128,7 @@ public class Guardrails {
         if (reason == null) {
             reason = firstMatch(text, QUESTION_ONLY_PATTERNS);
         }
-        if (reason != null) {
-            return Verdict.block(reason, REFUSAL);
-        }
-        // Los patrones son gratis y van primero; el clasificador solo se consulta si pasaron.
-        OptionalDouble score = promptGuard.score(question);
-        if (score.isPresent() && score.getAsDouble() >= promptGuard.threshold()) {
-            return Verdict.block(String.format(Locale.ROOT, "clasificador Prompt Guard (%.2f)", score.getAsDouble()),
-                    REFUSAL);
-        }
-        return Verdict.allow();
+        return reason == null ? Verdict.allow() : Verdict.block(reason, REFUSAL);
     }
 
     // ===================== PERSONALIDAD =====================
