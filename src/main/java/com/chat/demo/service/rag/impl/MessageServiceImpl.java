@@ -15,34 +15,56 @@ import com.chat.demo.repository.ConversationRepository;
 import com.chat.demo.repository.MessageRepository;
 import com.chat.demo.repository.SenderTypeRepository;
 import com.chat.demo.repository.UserRepository;
+import com.chat.demo.security.CurrentUserProvider;
 import com.chat.demo.service.rag.MessageService;
 import lombok.RequiredArgsConstructor;
+import com.chat.demo.exception.ResourceNotFoundException;
 
+/**
+ * Los mensajes heredan el alcance de su conversación: solo el dueño de la conversación
+ * o un ADMIN de la misma organización puede leerlos o modificarlos.
+ */
 @Service
 @RequiredArgsConstructor
 public class MessageServiceImpl implements MessageService {
 
-    public static final String USER_SENDER_TYPE = "user";
+    public static final String USER_SENDER_TYPE = ConversationMemoryServiceImpl.USER_SENDER;
 
     private final MessageRepository mensajeRepo;
     private final MessageMapper mapper;
     private final UserRepository userRepository;
     private final ConversationRepository conversationRepository;
     private final SenderTypeRepository senderTypeRepository;
+    private final CurrentUserProvider currentUserProvider;
+
+    private Conversation loadAccessibleConversation(Long conversationId) {
+        Conversation conversation = conversationRepository
+                .findByIdAndUserOrganizationId(conversationId, currentUserProvider.organizationId())
+                .orElseThrow(() -> new ResourceNotFoundException("Conversation not found"));
+        currentUserProvider.assertOwnerOrOrgAdmin(conversation.getUser());
+        return conversation;
+    }
+
+    private Message loadAccessible(Long id) {
+        Message message = mensajeRepo
+                .findByIdAndConversationUserOrganizationId(id, currentUserProvider.organizationId())
+                .orElseThrow(() -> new ResourceNotFoundException("Message not found"));
+        currentUserProvider.assertOwnerOrOrgAdmin(message.getConversation().getUser());
+        return message;
+    }
 
     @Override
     public MessageRequest save(MessageRequest message) {
-        User user = userRepository.findById(message.getUserId())
-                .orElseThrow(() -> new RuntimeException("User not found"));
+        // El autor siempre es el usuario autenticado, no el userId del body.
+        User user = currentUserProvider.requireUser();
 
-        Conversation conversation = conversationRepository.findById(message.getConversationId())
-                .orElseThrow(() -> new RuntimeException("Conversation not found"));
+        Conversation conversation = loadAccessibleConversation(message.getConversationId());
 
         // El tipo de emisor lo decide el servidor: los mensajes creados por la API siempre
         // son del usuario. Se ignora senderTypeId del body para que un cliente no pueda
-        // guardar mensajes haciéndose pasar por el bot/sistema.
-        SenderType senderType = senderTypeRepository.findByNameIgnoreCase(USER_SENDER_TYPE)
-                .orElseThrow(() -> new RuntimeException(
+        // guardar mensajes haciéndose pasar por el bot/sistema (SenderTypeSeedRunner crea la fila).
+        SenderType senderType = senderTypeRepository.findFirstByNameIgnoreCase(USER_SENDER_TYPE)
+                .orElseThrow(() -> new ResourceNotFoundException(
                         "SenderType '" + USER_SENDER_TYPE + "' not found in sender_types"));
 
         Message entity = mapper.toEntity(message);
@@ -57,8 +79,7 @@ public class MessageServiceImpl implements MessageService {
 
     @Override
     public MessageRequest update(Long id, MessageRequest message) {
-        Message entity = mensajeRepo.findById(id)
-                .orElseThrow(() -> new RuntimeException("Message not found"));
+        Message entity = loadAccessible(id);
 
         entity.setTitle(message.getTitle());
         entity.setContent(message.getContent());
@@ -74,40 +95,19 @@ public class MessageServiceImpl implements MessageService {
 
     @Override
     public Optional<MessageRequest> findById(Long id) {
-        return mensajeRepo.findById(id).map(mapper::toResponse);
+        return Optional.of(mapper.toResponse(loadAccessible(id)));
     }
 
     @Override
-    public Optional<MessageRequest> findByTitle(String title, Long userId) {
-        return mensajeRepo.findFirstByTitleAndConversationUserId(title, userId).map(mapper::toResponse);
-    }
-
-    @Override
-    public Optional<MessageRequest> findByTitleInOrganization(String title, Long organizationId) {
-        return mensajeRepo.findFirstByTitleAndConversationUserOrganizationId(title, organizationId)
+    public Optional<MessageRequest> findByTitle(String title) {
+        // Solo entre los mensajes del propio usuario.
+        return mensajeRepo.findFirstByTitleAndUserId(title, currentUserProvider.requireUser().getId())
                 .map(mapper::toResponse);
     }
 
     @Override
-    public List<MessageRequest> findByUserInOrganization(Long userId, Long organizationId) {
-        return mensajeRepo.findByUserIdAndUserOrganizationId(userId, organizationId).stream()
-                .map(mapper::toResponse)
-                .toList();
-    }
-
-    // La pertenencia de un mensaje se determina por el dueño de su conversación.
-    @Override
-    public boolean isOwnedBy(Long messageId, Long userId) {
-        return mensajeRepo.existsByIdAndConversationUserId(messageId, userId);
-    }
-
-    @Override
-    public boolean belongsToOrganization(Long messageId, Long organizationId) {
-        return mensajeRepo.existsByIdAndConversationUserOrganizationId(messageId, organizationId);
-    }
-
-    @Override
     public List<MessageRequest> findByConversation(Long conversationId) {
+        loadAccessibleConversation(conversationId);
         return mensajeRepo.findByConversationId(conversationId).stream()
                 .map(mapper::toResponse)
                 .toList();
@@ -115,6 +115,9 @@ public class MessageServiceImpl implements MessageService {
 
     @Override
     public List<MessageRequest> findByUser(Long userId) {
+        User target = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        currentUserProvider.assertOwnerOrOrgAdmin(target);
         return mensajeRepo.findByUserId(userId).stream()
                 .map(mapper::toResponse)
                 .toList();
@@ -122,6 +125,6 @@ public class MessageServiceImpl implements MessageService {
 
     @Override
     public void delete(Long id) {
-        mensajeRepo.deleteById(id);
+        mensajeRepo.delete(loadAccessible(id));
     }
 }

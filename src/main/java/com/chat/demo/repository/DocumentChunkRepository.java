@@ -11,6 +11,7 @@ import com.chat.demo.model.DocumentChunk;
 public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, Long>{
 
     List<DocumentChunk> findByDocumentId(Long documentId);
+    List<DocumentChunk> findByDocumentIdOrderByChunkIndexAsc(Long documentId);
     void deleteByDocumentId(Long documentId);
     List<DocumentChunk> findByDocumentOrganizationId(Long organizationId);
     List<DocumentChunk> findByEmbeddingId(String embedding);

@@ -1,11 +1,8 @@
 package com.chat.demo.controller.rag;
 
 import java.util.List;
-import java.util.Optional;
 
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 
@@ -18,13 +15,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.chat.demo.dto.FaqRequest;
 import com.chat.demo.dto.FaqResponse;
-import com.chat.demo.model.Area;
-import com.chat.demo.model.User;
-import com.chat.demo.service.auth.CustomUserDetails;
-import com.chat.demo.service.rag.AreaService;
 import com.chat.demo.service.rag.FaqService;
 
 import lombok.RequiredArgsConstructor;
+import com.chat.demo.exception.ResourceNotFoundException;
 
 
 @RestController
@@ -33,30 +27,12 @@ import lombok.RequiredArgsConstructor;
 public class FaqController {
 
 	private final FaqService faqServ;
-	private final AreaService areaServ;
-
-	private User currentUser(Authentication authentication) {
-		CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
-		User user = userDetails.getUser();
-		if (user.getOrganization() == null) {
-			throw new RuntimeException("Authenticated user has no organization assigned");
-		}
-		return user;
-	}
 
 
-	// Un FAQ solo se puede leer/modificar/borrar si es de la organización del caller.
-	private void assertOwnership(Long id, User caller) {
-		if (!faqServ.belongsToOrganization(id, caller.getOrganization().getId())) {
-			throw new AccessDeniedException("FAQ does not belong to the authenticated user's organization");
-		}
-	}
-
-	// crear o guardar un faq: siempre en la organización del admin que lo crea
+	// crear o guardar un faq
 	@PostMapping
 	  @PreAuthorize("hasAnyRole('ADMIN')")
-	public FaqResponse faqSave(@RequestBody FaqRequest request, Authentication authentication) {
-		request.setOrganizationId(currentUser(authentication).getOrganization().getId());
+	public FaqResponse faqSave(@RequestBody FaqRequest request) {
 		return faqServ.save(request);
 	}
 
@@ -64,9 +40,8 @@ public class FaqController {
 	// modificar un faq
 	@PutMapping("/{id}")
 	  @PreAuthorize("hasAnyRole('ADMIN')")
-	public FaqResponse faqUpdate(@PathVariable Long id , @RequestBody FaqRequest request,
-			Authentication authentication) {
-		assertOwnership(id, currentUser(authentication));
+	public FaqResponse faqUpdate(@PathVariable Long id , @RequestBody FaqRequest request) {
+
 		 return faqServ.update(id, request);
 	}
 
@@ -74,32 +49,27 @@ public class FaqController {
 
 	@GetMapping("/{id}")
 	@PreAuthorize("hasAnyRole('ADMIN')")
-	public Optional<FaqResponse> faqFoundById(@PathVariable Long id, Authentication authentication){
-		assertOwnership(id, currentUser(authentication));
-		return faqServ.findById(id);
+	public FaqResponse faqFoundById(@PathVariable Long id){
+		return faqServ.findById(id)
+		        .orElseThrow(() -> new ResourceNotFoundException("FAQ not found"));
 	}
 
-	// buscar un faq a partir de una pregunta (dentro de la propia organización)
+	// buscar un faq a partir de una pregunta
 
 
 	@GetMapping("/question/{question}")
 	@PreAuthorize("hasAnyRole('ADMIN')")
-	public Optional<FaqResponse> faqFoundByQuestionId(@PathVariable String question,
-			Authentication authentication){
-		return faqServ.findByQuestion(question, currentUser(authentication).getOrganization().getId());
+	public FaqResponse faqFoundByQuestionId(@PathVariable String question){
+		return faqServ.findByQuestion(question)
+		        .orElseThrow(() -> new ResourceNotFoundException("FAQ not found"));
 	}
 
 	// buscar y listar faqs por organizacion
 
 	@GetMapping("/organization/{organizationId}")
 	@PreAuthorize("hasAnyRole('ADMIN')")
-	public List<FaqResponse> faqFoundByOrganizationId(@PathVariable Long organizationId, Authentication authentication){
-		User caller = currentUser(authentication);
-		// El organizationId de la URL es un dato del cliente y puede modificarse:
-		// nunca se confía en él sin verificar que sea el de la propia organización.
-		if (!organizationId.equals(caller.getOrganization().getId())) {
-			throw new AccessDeniedException("Organization does not belong to the authenticated user");
-		}
+	public List<FaqResponse> faqFoundByOrganizationId(@PathVariable Long organizationId){
+		// El service valida que organizationId sea el de la propia organización.
 		return faqServ.findByOrganization(organizationId);
 	}
 
@@ -107,32 +77,25 @@ public class FaqController {
 
 	@GetMapping("/area/{areaId}")
 	@PreAuthorize("hasAnyRole('ADMIN')")
-	public List<FaqResponse> faqFoundByAreaId(@PathVariable Long areaId, Authentication authentication){
-		User caller = currentUser(authentication);
-		Area area = areaServ.findById(areaId)
-				.orElseThrow(() -> new RuntimeException("Area not found"));
-		// Mismo criterio: el areaId viene del cliente, se valida contra la organización real.
-		if (!area.getOrganization().getId().equals(caller.getOrganization().getId())) {
-			throw new AccessDeniedException("Area does not belong to the authenticated user's organization");
-		}
+	public List<FaqResponse> faqFoundByAreaId(@PathVariable Long areaId){
+		// El service valida que el área pertenezca a la propia organización.
 		return faqServ.findByArea(areaId);
 	}
 	
 	
-	// buscar y listar faqs activos de la propia organización
-
+	// buscar y listar faqs activos
+	
 	@GetMapping("/")
 	@PreAuthorize("hasAnyRole('ADMIN')")
-	public List<FaqResponse> faqListActive(Authentication authentication){
-		return faqServ.findActiveByOrganization(currentUser(authentication).getOrganization().getId());
+	public List<FaqResponse> faqListActive(){
+		return faqServ.findActive();
 	}
-
+	
 	//eliminar un faq
-
+	
 	@DeleteMapping("/{id}")
 	@PreAuthorize("hasAnyRole('ADMIN')")
-	public void faqDelete(@PathVariable Long id, Authentication authentication){
-		assertOwnership(id, currentUser(authentication));
+	public void faqDelete(@PathVariable Long id){
 		 faqServ.delete(id);
 	}
 	

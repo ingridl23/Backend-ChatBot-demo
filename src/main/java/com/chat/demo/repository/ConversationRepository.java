@@ -9,12 +9,12 @@ import com.chat.demo.model.Conversation;
 
 public interface ConversationRepository extends JpaRepository<Conversation, Long>{
 
-	Optional<Conversation> findFirstByTitleAndUserId(String title, Long userId);
+	Optional<Conversation>findByTitle(String title);
 	List<Conversation> findByUserId(Long userId);
 
     List<Conversation> findByUserIdAndStatusTrue(Long userId);
-
-    boolean existsByIdAndUserId(Long id, Long userId);
-
-    boolean existsByIdAndUserOrganizationId(Long id, Long organizationId);
+    Optional<Conversation> findByIdAndUserOrganizationId(Long id, Long organizationId);
+    Optional<Conversation> findFirstByTitleAndUserId(String title, Long userId);
+    // Chat: solo el dueño puede preguntar dentro de una conversación (ni siquiera un ADMIN).
+    Optional<Conversation> findByIdAndUserId(Long id, Long userId);
 }

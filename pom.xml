@@ -96,6 +96,15 @@
     <artifactId>spring-ai-starter-model-openai</artifactId>
 </dependency>
 
+<!-- SDK oficial de Anthropic (Claude). Se usa a través de AnthropicSdkChatModel, que lo
+     adapta a la interfaz ChatModel de Spring AI; solo se instancia si
+     app.llm.providers.claude.enabled=true. -->
+<dependency>
+    <groupId>com.anthropic</groupId>
+    <artifactId>anthropic-java</artifactId>
+    <version>3.3.0</version>
+</dependency>
+
 <!-- PGVECTOR -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
@@ -115,6 +124,7 @@
     <artifactId>postgresql</artifactId>
     <scope>runtime</scope>
 </dependency>
+
 
 
 <!-- PG VectorStore
@@ -216,6 +226,27 @@
     <artifactId>spring-ai-starter-model-chat-memory</artifactId>
 </dependency>
 
+<!-- dependencia de envio de emails -->
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-mail</artifactId>
+</dependency>
+
+
+<!-- dependencia google para autenticar cuenta -->
+<dependency>
+    <groupId>com.google.api-client</groupId>
+    <artifactId>google-api-client</artifactId>
+    <version>2.7.2</version>
+</dependency>
+
+<!-- dependencia para segundo factor d eautenticacion con sistema de google -->
+         	   <dependency>
+                <groupId>dev.samstevens.totp</groupId>
+                <artifactId>totp</artifactId>
+                <version>1.7.1</version>
+               </dependency>
+               
 	</dependencies>
 	<dependencyManagement>
 		<dependencies>
@@ -226,6 +257,10 @@
 				<type>pom</type>
 				<scope>import</scope>
 			</dependency>
+			
+			
+               
+               
 		</dependencies>
 	</dependencyManagement>
 

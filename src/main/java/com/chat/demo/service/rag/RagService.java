@@ -3,6 +3,7 @@ package com.chat.demo.service.rag;
 import org.springframework.ai.document.Document;
 import com.chat.demo.dto.ChatRequest;
 import com.chat.demo.dto.ChatResponse;
+import com.chat.demo.dto.ChatStreamEvent;
 import com.chat.demo.dto.DocumentRequest;
 import com.chat.demo.dto.SystemLinkRequest;
 
@@ -80,15 +81,18 @@ public interface RagService {
    // void ingestDocument(String filePath);
     void ingestDocument(Long documentId);
 
+    // Regenera vector_store para los documentos de la organización a partir de los
+    // DocumentChunk guardados (sin volver a leer los PDF). Necesario al pasar a
+    // app.rag.retrieval-mode=VECTOR o al cambiar de modelo de embeddings. Devuelve la cantidad
+    // de chunks indexados; 409 (ConflictException) si el modo vectorial está desactivado.
+    int reindexVectors(Long organizationId);
+
     List<Document> searchRelevantChunks(String question, Long organizationId, Long areaId);
 
     String buildContext(List<Document> docs);
 
     ChatResponse ask(ChatRequest request);
-	 
- // Agregar este método a la interfaz RagService:
-    Flux<String> askStream(ChatRequest request);
 
-    // Borra el historial que el modelo recuerda de esa conversación (al cerrarla o borrarla).
-    void clearConversationMemory(Long conversationId);
+    // Respuesta en streaming como eventos tipados (meta, delta, done / error).
+    Flux<ChatStreamEvent> askStream(ChatRequest request);
 }

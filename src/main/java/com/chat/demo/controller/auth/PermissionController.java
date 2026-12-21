@@ -21,36 +21,38 @@ import lombok.RequiredArgsConstructor;
 @RestController
 @RequestMapping("/api/permissions")
 @RequiredArgsConstructor
-// Los permisos son globales (compartidos por todas las organizaciones): solo el
-// SUPER_ADMIN los crea, modifica o borra; los ADMIN solo pueden consultarlos.
 @PreAuthorize("hasRole('SUPER_ADMIN')")
 public class PermissionController {
 
 	private final PermissionServiceImpl permissionService;
 
+    // Los permisos son globales: solo Sistemas (SUPER_ADMIN) los escribe; un ADMIN los lee.
     @PostMapping
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public Permission createPermission(@RequestBody PermissionRequest request) {
         return permissionService.createPermission(request);
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasRole('ADMIN')")
     public List<Permission> getAllPermissions() {
         return permissionService.getAllPermissions();
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasRole('ADMIN')")
     public Permission getPermissionById(@PathVariable Long id) {
         return permissionService.getPermissionById(id);
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public void deletePermission(@PathVariable Long id) {
         permissionService.deletePermission(id);
     }
 
     @PatchMapping("/{id}")
+	  @PreAuthorize("hasRole('SUPER_ADMIN')")
     public void updatePermission(@PathVariable Long id,String nombre) {
 	   permissionService.updatePermission(id,nombre);
  }

@@ -7,6 +7,7 @@ import com.chat.demo.repository.PermissionRepository;
 import com.chat.demo.service.auth.PermissionService;
 
 import lombok.RequiredArgsConstructor;
+import com.chat.demo.exception.ResourceNotFoundException;
 
 @Service
 @RequiredArgsConstructor
@@ -30,7 +31,7 @@ public class PermissionServiceImpl implements PermissionService{
 	@Override
 	public Permission getPermissionById(Long id) {
 		 return permissionRepository.findById(id)
-	                .orElseThrow(() -> new RuntimeException("Permission not found"));
+	                .orElseThrow(() -> new ResourceNotFoundException("Permission not found"));
 	}
 
 	@Override
@@ -42,7 +43,7 @@ public class PermissionServiceImpl implements PermissionService{
 	@Override
 	public void updatePermission(Long id, String nombre) {
 		  Permission permission = permissionRepository.findById(id)
-			        .orElseThrow(() -> new RuntimeException("Permission no encontrado"));
+			        .orElseThrow(() -> new ResourceNotFoundException("Permission no encontrado"));
 
 			    permission.setName(nombre);
 

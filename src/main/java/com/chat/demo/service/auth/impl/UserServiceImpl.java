@@ -25,6 +25,9 @@ import com.chat.demo.repository.UserRepository;
 import com.chat.demo.service.auth.UserService;
 
 import lombok.RequiredArgsConstructor;
+import com.chat.demo.exception.ResourceNotFoundException;
+import com.chat.demo.exception.BadRequestException;
+import com.chat.demo.exception.ConflictException;
 
 @Service
 @RequiredArgsConstructor
@@ -39,19 +42,21 @@ public class UserServiceImpl implements UserService {
     @Override
     public User createUser(UserRequest request) {
         Organization organization = organizationRepository.findById(request.getOrganizationId())
-                .orElseThrow(() -> new RuntimeException("Organization not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Organization not found"));
 
         Area area = areaRepository.findById(request.getAreaId())
-                .orElseThrow(() -> new RuntimeException("Area not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Area not found"));
 
         if (!area.getOrganization().getId().equals(organization.getId())) {
-            throw new RuntimeException("Area does not belong to the specified organization");
+            throw new BadRequestException("Area does not belong to the specified organization");
         }
+
+        assertUnique(request.getUserName(), request.getEmail(), null);
 
         Set<Role> roles = new HashSet<>();
         for (Long roleId : request.getRolesId()) {
             Role role = roleRepository.findById(roleId)
-                    .orElseThrow(() -> new RuntimeException("Role not found: " + roleId));
+                    .orElseThrow(() -> new ResourceNotFoundException("Role not found: " + roleId));
             roles.add(role);
         }
 
@@ -69,6 +74,22 @@ public class UserServiceImpl implements UserService {
                 .build();
 
         return userRepository.save(user);
+    }
+
+    // El usuario y el email son únicos en la base (constraints únicos). Se controla antes de
+    // guardar para devolver un 409 que diga cuál se repite, en lugar del genérico
+    // "The request conflicts with existing data". currentId: el usuario que se edita (null en el alta).
+    private void assertUnique(String userName, String email, Long currentId) {
+        userRepository.findByUserName(userName)
+                .filter(other -> !other.getId().equals(currentId))
+                .ifPresent(other -> {
+                    throw new ConflictException("Ya existe un integrante con el usuario '" + userName + "'.");
+                });
+        userRepository.findByEmail(email)
+                .filter(other -> !other.getId().equals(currentId))
+                .ifPresent(other -> {
+                    throw new ConflictException("Ya existe un integrante con el email '" + email + "'.");
+                });
     }
 
     @Override
@@ -99,11 +120,9 @@ public class UserServiceImpl implements UserService {
     @Override
     public void updateUser(Long id, AdminUpdateUserRequest request) {
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
-        String pass = request.getPassword();
-        Long areaId = request.getAreaId();
-        Set<Long> rolesId = request.getRolesId();
+        assertUnique(request.getUserName(), request.getEmail(), user.getId());
 
         user.setUserName(request.getUserName());
         user.setEmail(request.getEmail());
@@ -113,15 +132,19 @@ public class UserServiceImpl implements UserService {
         if (request.getEnabled() != null) {
             user.setEnabled(request.getEnabled());
         }
+        String pass = request.getPassword();
         if (pass != null && !pass.isBlank()) {
             user.setPassword(passwordEncoder.encode(pass));
         }
 
+        Long areaId = request.getAreaId();
+        Set<Long> rolesId = request.getRolesId();
+
         if (areaId != null) {
             Area area = areaRepository.findById(areaId)
-                    .orElseThrow(() -> new RuntimeException("Area not found"));
+                    .orElseThrow(() -> new ResourceNotFoundException("Area not found"));
             if (!area.getOrganization().getId().equals(user.getOrganization().getId())) {
-                throw new RuntimeException("Area does not belong to the user's organization");
+                throw new BadRequestException("Area does not belong to the user's organization");
             }
             user.setArea(area);
         }
@@ -130,7 +153,7 @@ public class UserServiceImpl implements UserService {
             Set<Role> roles = new HashSet<>();
             for (Long roleId : rolesId) {
                 Role role = roleRepository.findById(roleId)
-                        .orElseThrow(() -> new RuntimeException("Role not found: " + roleId));
+                        .orElseThrow(() -> new ResourceNotFoundException("Role not found: " + roleId));
                 roles.add(role);
             }
             user.setRoles(roles);
@@ -144,7 +167,7 @@ public class UserServiceImpl implements UserService {
     @Override
     public User updateProfile(Long id, UpdateProfileRequest request) {
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         user.setUserName(request.getUserName());
         user.setLastName(request.getLastName());
@@ -157,7 +180,7 @@ public class UserServiceImpl implements UserService {
     @Override
     public void changePassword(Long id, ChangePasswordRequest request) {
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
             throw new BadCredentialsException("Current password is incorrect");

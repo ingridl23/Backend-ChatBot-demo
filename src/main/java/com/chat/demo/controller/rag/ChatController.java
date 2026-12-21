@@ -1,9 +1,8 @@
 package com.chat.demo.controller.rag;
 
 import org.springframework.http.MediaType;
-import org.springframework.security.access.AccessDeniedException;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -11,12 +10,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.chat.demo.dto.ChatRequest;
 import com.chat.demo.dto.ChatResponse;
+import com.chat.demo.dto.ChatStreamEvent;
 import com.chat.demo.model.User;
-import com.chat.demo.service.auth.CustomUserDetails;
+import com.chat.demo.security.CurrentUserProvider;
 import com.chat.demo.service.rag.ChatService;
-import com.chat.demo.service.rag.ConversationService;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Flux;
 
@@ -29,46 +30,52 @@ import org.slf4j.LoggerFactory;
 public class ChatController {
 
     private final ChatService chatService;
-    private final ConversationService conversationService;
+    private final CurrentUserProvider currentUserProvider;
     private static final Logger log = LoggerFactory.getLogger(ChatController.class);
     @PostMapping("/ask")
-    public ChatResponse ask(@Valid @RequestBody ChatRequest request, Authentication authentication) {
-        applyAuthenticatedScope(request, authentication);
+    public ChatResponse ask(@Valid @RequestBody ChatRequest request) {
+        applyAuthenticatedScope(request);
         try {
             return chatService.ask(request);
         } catch (Exception e) {
             log.error("Error en /ask: {}", e.getMessage(), e);
             throw e;
         }
+       // return chatService.ask(request);
     }
-
+    
+    /**
+     * Respuesta en streaming (SSE). Cada evento llega como:
+     * <pre>
+     * event:meta    data:{"conversationId":42}
+     * event:delta   data:{"text":"De 8 "}            (uno por fragmento)
+     * event:done    data:{"conversationId":42,"provider":"claude","model":"..."}
+     * event:error   data:{"code":"LLM_UNAVAILABLE","message":"...","partial":false}   (en lugar de done)
+     * </pre>
+     * El front siempre recibe done o error al final.
+     */
     @PostMapping(value = "/ask/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @PreAuthorize("hasAnyRole('ADMIN','USER','AREA_ADMIN')")
-    public Flux<String> askStream(@Valid @RequestBody ChatRequest request, Authentication authentication) {
-        applyAuthenticatedScope(request, authentication);
-        return chatService.askStream(request);
+    public Flux<ServerSentEvent<ChatStreamEvent>> askStream(@Valid @RequestBody ChatRequest request,
+                                                            HttpServletResponse response) {
+        applyAuthenticatedScope(request);
+        Flux<ChatStreamEvent> events = chatService.askStream(request);
+        // askStream resuelve la conversación (o crea una) antes de empezar a emitir. El id va
+        // también en el evento "meta"; el header se mantiene por compatibilidad con el front.
+        response.setHeader(CONVERSATION_ID_HEADER, String.valueOf(request.getConversationId()));
+        return events.map(event -> ServerSentEvent.builder(event)
+                .event(event.getType())
+                .build());
     }
 
+    public static final String CONVERSATION_ID_HEADER = "X-Conversation-Id";
+
     /**
-     * Reemplaza userId, organizationId y areaId del body por los del usuario autenticado
-     * (token JWT). Nunca se confía en los valores enviados por el cliente: de lo contrario
-     * cualquier usuario logueado podría consultar la documentación de otra organización/área.
+     * Pisa userId/organizationId/areaId del body con los datos del usuario autenticado,
+     * para que un cliente no pueda consultar documentos de otra organización o área.
      */
-    private void applyAuthenticatedScope(ChatRequest request, Authentication authentication) {
-        CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
-        User user = userDetails.getUser();
-
-        if (user.getOrganization() == null) {
-            throw new RuntimeException("Authenticated user has no organization assigned");
-        }
-
-        // conversationId es obligatorio (@Valid → 400 si falta) y debe pertenecer al usuario
-        // autenticado; si no existe o es de otro usuario se responde 403 (sin distinguir
-        // ambos casos para no filtrar IDs ajenos).
-        if (!conversationService.isOwnedBy(request.getConversationId(), user.getId())) {
-            throw new AccessDeniedException("Conversation does not belong to the authenticated user");
-        }
-
+    private void applyAuthenticatedScope(ChatRequest request) {
+        User user = currentUserProvider.requireUser();
         request.setUserId(user.getId());
         request.setOrganizationId(user.getOrganization().getId());
         request.setAreaId(user.getArea() != null ? user.getArea().getId() : null);

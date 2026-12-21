@@ -13,9 +13,7 @@ public interface IntegrationService {
 
     Optional<IntegrationRequest> findById(Long id);
 
-    Optional<IntegrationRequest> findByName(String name, Long organizationId);
-
-    boolean belongsToOrganization(Long id, Long organizationId);
+    Optional<IntegrationRequest> findByName(String name);
 
     Optional<IntegrationRequest> findByOrganization(Long organizationId);
 

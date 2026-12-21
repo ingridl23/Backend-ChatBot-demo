@@ -7,11 +7,11 @@ import com.chat.demo.model.Integration;
 
 public interface IntegrationRepository extends JpaRepository<Integration, Long>{
 
-	Optional<Integration> findFirstByNameAndOrganizationId(String name, Long organizationId);
-
-	boolean existsByIdAndOrganizationId(Long id, Long organizationId);
+	Optional<Integration>findByName(String name);
 	
 	List<Integration> findByOrganizationId(Long organizationId);
+	Optional<Integration> findByIdAndOrganizationId(Long id, Long organizationId);
+	Optional<Integration> findFirstByNameAndOrganizationId(String name, Long organizationId);
 
     List<Integration> findByOrganizationIdAndIsActiveTrue(Long organizationId);
 

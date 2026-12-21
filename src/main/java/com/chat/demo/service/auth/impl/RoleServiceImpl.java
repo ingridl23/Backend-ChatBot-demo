@@ -11,6 +11,7 @@ import com.chat.demo.repository.RoleRepository;
 import com.chat.demo.service.auth.RoleService;
 
 import lombok.RequiredArgsConstructor;
+import com.chat.demo.exception.ResourceNotFoundException;
 
 @Service
 @RequiredArgsConstructor
@@ -48,7 +49,7 @@ public class RoleServiceImpl  implements RoleService{
 	@Override
 	public void updateRole(Long id, String nombre) {
 		   Role role = roleRepository.findById(id)
-			        .orElseThrow(() -> new RuntimeException("Rol not found"));
+			        .orElseThrow(() -> new ResourceNotFoundException("Rol not found"));
 	
         	    role.setName(nombre);
 

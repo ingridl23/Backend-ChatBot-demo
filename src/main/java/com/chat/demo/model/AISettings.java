@@ -45,7 +45,11 @@ public class AISettings {
     
     @Column(columnDefinition = "TEXT")
     private String systemPrompt;
-    
+
+    // Información y criterios de la organización para responder. Opcional.
+    @Column(columnDefinition = "TEXT")
+    private String adminInstructions;
+
     private Integer maxTokens;
     
     private String provider;

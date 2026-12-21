@@ -9,6 +9,7 @@ import com.chat.demo.repository.SystemRepository;
 import com.chat.demo.service.rag.SystemService;
 
 import lombok.RequiredArgsConstructor;
+import com.chat.demo.exception.ResourceNotFoundException;
 
 @Service
 @RequiredArgsConstructor
@@ -26,7 +27,7 @@ public class SystemLinkServiceImpl implements SystemService {
 	@Override
 	public SystemLink update(Long id, SystemLink systemLink) {
 		 SystemLink existing = sysRepo.findById(id)
-	                .orElseThrow(() -> new RuntimeException("System not found"));
+	                .orElseThrow(() -> new ResourceNotFoundException("System not found"));
 
 	        existing.setName(systemLink.getName());
 	        existing.setUrl(systemLink.getUrl());
@@ -66,7 +67,7 @@ public class SystemLinkServiceImpl implements SystemService {
 	@Override
 	public void desactivate(Long id) {
 		  SystemLink system = sysRepo.findById(id)
-	                .orElseThrow(() -> new RuntimeException("System not found"));
+	                .orElseThrow(() -> new ResourceNotFoundException("System not found"));
 
 	        system.setIsActive(false);
 	        sysRepo.save(system);

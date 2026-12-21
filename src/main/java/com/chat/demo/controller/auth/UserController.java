@@ -6,7 +6,6 @@ import java.util.Set;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,11 +21,13 @@ import com.chat.demo.dto.ChangePasswordRequest;
 import com.chat.demo.dto.UpdateProfileRequest;
 import com.chat.demo.dto.UserRequest;
 import com.chat.demo.dto.UserResponse;
+import com.chat.demo.exception.BadRequestException;
+import com.chat.demo.exception.ResourceNotFoundException;
 import com.chat.demo.mapper.UserMapper;
 import com.chat.demo.model.Area;
 import com.chat.demo.model.User;
-import com.chat.demo.service.auth.CustomUserDetails;
-import com.chat.demo.service.auth.RoleService;
+import com.chat.demo.repository.RoleRepository;
+import com.chat.demo.security.CurrentUserProvider;
 import com.chat.demo.service.auth.UserService;
 import com.chat.demo.service.rag.AreaService;
 
@@ -39,64 +40,67 @@ import lombok.RequiredArgsConstructor;
 public class UserController {
 
     private final UserMapper userMapper;
+    private final CurrentUserProvider currentUserProvider;
     private final UserService userService;
     private final AreaService areaService;
-    private final RoleService roleService;
-
-    private static final String SUPER_ADMIN = "SUPER_ADMIN";
+    private final RoleRepository roleRepository;
 
     // Solo un SUPER_ADMIN puede otorgar el rol SUPER_ADMIN; un ADMIN de organización no
     // puede escalar privilegios asignándoselo a un usuario (ni a sí mismo).
-    private void assertCanAssignRoles(Set<Long> rolesId, User caller) {
-        if (rolesId == null || hasRole(caller, SUPER_ADMIN)) {
+    void assertCanAssignRoles(Set<Long> rolesId, User caller) {
+        if (rolesId == null || rolesId.isEmpty() || currentUserProvider.isSuperAdmin(caller)) {
             return;
         }
         boolean grantsSuperAdmin = rolesId.stream()
-                .map(roleService::getRolesById)
-                .anyMatch(r -> r.isPresent() && SUPER_ADMIN.equals(r.get().getName()));
+                .map(roleRepository::findById)
+                .anyMatch(r -> r.isPresent() && CurrentUserProvider.ROLE_SUPER_ADMIN.equals(r.get().getName()));
         if (grantsSuperAdmin) {
             throw new AccessDeniedException("Only a SUPER_ADMIN can assign the SUPER_ADMIN role");
         }
     }
 
-    private User currentUser(Authentication authentication) {
-        CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
-        User user = userDetails.getUser();
-        if (user.getOrganization() == null) {
-            throw new RuntimeException("Authenticated user has no organization assigned");
+    // Un AREA_ADMIN agrega integrantes a su propia área y siempre con rol USER: el área y los
+    // roles del body se ignoran (tampoco puede listar roles para elegir otro).
+    void applyAreaAdminScope(UserRequest request, User caller) {
+        if (caller.getArea() == null) {
+            throw new AccessDeniedException("AREA_ADMIN user has no area assigned");
         }
-        return user;
+        Long userRoleId = roleRepository.findByName(CurrentUserProvider.ROLE_USER)
+                .orElseThrow(() -> new ResourceNotFoundException("Role not found: " + CurrentUserProvider.ROLE_USER))
+                .getId();
+        request.setAreaId(caller.getArea().getId());
+        request.setRolesId(Set.of(userRoleId));
     }
 
-    private boolean hasRole(User user, String roleName) {
-        return user.getRoles().stream().anyMatch(r -> roleName.equals(r.getName()));
-    }
-
-    // Alta de miembros: el ADMIN de cada organización puede dar de alta usuarios en su
-    // propia organización. Editar y borrar usuarios lo administra solo el departamento
-    // de Sistemas (SUPER_ADMIN).
+    // Alta de miembros: el ADMIN de cada organización da de alta usuarios en su propia
+    // organización (nunca con SUPER_ADMIN); un AREA_ADMIN solo en su propia área y con rol
+    // USER. Editar y borrar usuarios lo administra solo Sistemas (SUPER_ADMIN).
     @PostMapping
-    @PreAuthorize("hasRole('ADMIN')")
-    public UserResponse createUser(@Valid @RequestBody UserRequest request, Authentication authentication) {
-        User caller = currentUser(authentication);
+    @PreAuthorize("hasAnyRole('ADMIN','AREA_ADMIN')")
+    public UserResponse createUser(@Valid @RequestBody UserRequest request) {
+        User caller = currentUserProvider.requireUser();
+        if (!currentUserProvider.isAdmin(caller)) {
+            applyAreaAdminScope(request, caller);
+        } else if (request.getAreaId() == null || request.getRolesId() == null || request.getRolesId().isEmpty()) {
+            throw new BadRequestException("areaId and at least one role (rolesId) are required");
+        }
+        assertCanAssignRoles(request.getRolesId(), caller);
         // El organizationId nunca se toma del cliente: el nuevo usuario siempre
         // queda en la misma organización que el admin que lo crea.
         request.setOrganizationId(caller.getOrganization().getId());
-        assertCanAssignRoles(request.getRolesId(), caller);
         return userMapper.toResponse(userService.createUser(request));
     }
 
     // Listar los integrantes de la propia organización. El SUPER_ADMIN puede indicar
     // organizationId para listar los de cualquier organización.
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasRole('ADMIN')")
     public List<UserResponse> getOrganizationUsers(
-            @RequestParam(value = "organizationId", required = false) Long organizationId,
-            Authentication authentication) {
-        User caller = currentUser(authentication);
+            @RequestParam(value = "organizationId", required = false) Long organizationId) {
+        User caller = currentUserProvider.requireUser();
         Long targetOrganizationId = caller.getOrganization().getId();
         if (organizationId != null && !organizationId.equals(targetOrganizationId)) {
-            if (!hasRole(caller, SUPER_ADMIN)) {
+            if (!currentUserProvider.isSuperAdmin(caller)) {
                 throw new AccessDeniedException("Organization does not belong to the authenticated user");
             }
             targetOrganizationId = organizationId;
@@ -111,15 +115,15 @@ public class UserController {
     // organización; un AREA_ADMIN solo la propia.
     @GetMapping("/area/{areaId}")
     @PreAuthorize("hasAnyRole('ADMIN','AREA_ADMIN')")
-    public List<UserResponse> getAreaUsers(@PathVariable Long areaId, Authentication authentication) {
-        User caller = currentUser(authentication);
+    public List<UserResponse> getAreaUsers(@PathVariable Long areaId) {
+        User caller = currentUserProvider.requireUser();
         Area area = areaService.findById(areaId)
-                .orElseThrow(() -> new RuntimeException("Area not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Area not found"));
 
         if (!area.getOrganization().getId().equals(caller.getOrganization().getId())) {
             throw new AccessDeniedException("Area does not belong to the authenticated user's organization");
         }
-        if (!hasRole(caller, "ADMIN") && !hasRole(caller, SUPER_ADMIN)) {
+        if (!currentUserProvider.isAdmin(caller)) {
             if (caller.getArea() == null || !caller.getArea().getId().equals(areaId)) {
                 throw new AccessDeniedException("AREA_ADMIN can only view members of their own area");
             }
@@ -138,37 +142,34 @@ public class UserController {
     public UserResponse updateUser(@PathVariable Long id, @Valid @RequestBody AdminUpdateUserRequest request) {
         userService.updateUser(id, request);
         return userMapper.toResponse(userService.getUserById(id)
-                .orElseThrow(() -> new RuntimeException("User not found")));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found")));
     }
 
     // Borrar usuarios: solo el SUPER_ADMIN (Sistemas), en cualquier organización.
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<Void> deleteUser(@PathVariable Long id) {
+        userService.getUserById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
         userService.deleteUser(id);
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/me")
-    public UserResponse me(Authentication authentication) {
-        CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
-        User user = userDetails.getUser();
+    public UserResponse me() {
+        User user = currentUserProvider.getUser();
         return userMapper.toResponse(user);
     }
 
     @PutMapping("/me")
-    public UserResponse updateProfile(Authentication authentication,
-                                       @Valid @RequestBody UpdateProfileRequest request) {
-        CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
-        User updated = userService.updateProfile(userDetails.getUser().getId(), request);
+    public UserResponse updateProfile(@Valid @RequestBody UpdateProfileRequest request) {
+        User updated = userService.updateProfile(currentUserProvider.getUser().getId(), request);
         return userMapper.toResponse(updated);
     }
 
     @PutMapping("/me/password")
-    public ResponseEntity<Void> changePassword(Authentication authentication,
-                                                @Valid @RequestBody ChangePasswordRequest request) {
-        CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
-        userService.changePassword(userDetails.getUser().getId(), request);
+    public ResponseEntity<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        userService.changePassword(currentUserProvider.getUser().getId(), request);
         return ResponseEntity.noContent().build();
     }
 }

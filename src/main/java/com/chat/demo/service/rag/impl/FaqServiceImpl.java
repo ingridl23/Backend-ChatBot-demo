@@ -4,96 +4,103 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import com.chat.demo.dto.FaqRequest;
 import com.chat.demo.dto.FaqResponse;
 import com.chat.demo.mapper.FaqMapper;
+
 import com.chat.demo.model.Area;
 import com.chat.demo.model.Faq;
-import com.chat.demo.model.Organization;
+
 import com.chat.demo.repository.AreaRepository;
 import com.chat.demo.repository.FaqRepository;
-import com.chat.demo.repository.OrganizationRepository;
+import com.chat.demo.security.CurrentUserProvider;
 import com.chat.demo.service.rag.FaqService;
 
 import lombok.RequiredArgsConstructor;
+import com.chat.demo.exception.ResourceNotFoundException;
 
+/**
+ * Todas las operaciones quedan acotadas a la organización del usuario autenticado;
+ * el organizationId del body se ignora.
+ */
 @Service
 @RequiredArgsConstructor
 public class FaqServiceImpl implements FaqService{
 
 	 private final FaqRepository faqRepo;
 	 private final FaqMapper mapper;
-	 private final OrganizationRepository organizationRepository;
-	 private final AreaRepository areaRepository;
+	 private final AreaRepository areaRepo;
+	 private final CurrentUserProvider currentUserProvider;
 
+	 private Faq loadOwned(Long id) {
+		 return faqRepo.findByIdAndOrganizationId(id, currentUserProvider.organizationId())
+				 .orElseThrow(() -> new ResourceNotFoundException("FAQ not found"));
+	 }
 
+	 // El área es opcional, pero si viene debe ser de la organización del caller.
+	 private Area resolveArea(Long areaId) {
+		 if (areaId == null) {
+			 return null;
+		 }
+		 Area area = areaRepo.findById(areaId)
+				 .orElseThrow(() -> new ResourceNotFoundException("Area not found"));
+		 currentUserProvider.assertSameOrganization(
+				 area.getOrganization() != null ? area.getOrganization().getId() : null);
+		 return area;
+	 }
 
 		@Override
 		public FaqResponse save(FaqRequest faq) {
 			Faq entity = mapper.toEntity(faq);
 
-			// El mapper no asigna organización ni área: se resuelven acá. El controller ya
-			// fijó organizationId con el del usuario autenticado; el área tiene que ser de
-			// esa misma organización.
-			Organization organization = organizationRepository.findById(faq.getOrganizationId())
-					.orElseThrow(() -> new RuntimeException("Organization not found"));
-			entity.setOrganization(organization);
-			entity.setArea(resolveArea(faq.getAreaId(), organization.getId()));
+			entity.setOrganization(currentUserProvider.requireUser().getOrganization());
+			entity.setArea(resolveArea(faq.getAreaId()));
 			entity.setPriority(faq.getPriority());
 			entity.setIsActive(faq.getIsActive());
+			entity.setCreatedAt(LocalDateTime.now());
+			entity.setUploadedAt(LocalDateTime.now());
 
-			  entity.setCreatedAt(LocalDateTime.now());
-		        entity.setUploadedAt(LocalDateTime.now());
+			Faq saved = faqRepo.save(entity);
 
-		        Faq saved = faqRepo.save(entity);
-
-		        return mapper.toResponse(saved);
+			return mapper.toResponse(saved);
 		}
 
 		@Override
 		public FaqResponse update(Long id, FaqRequest faq) {
-			   Faq existing = faqRepo.findById(id)
-		                .orElseThrow(() -> new RuntimeException("FAQ not found"));
+			Faq existing = loadOwned(id);
 
-		        existing.setQuestion(faq.getQuestion());
-		        existing.setAnswer(faq.getAnswer());
-		        existing.setPriority(faq.getPriority());
-		        existing.setIsActive(faq.getIsActive());
-		    	existing.setUploadedAt(LocalDateTime.now());
-		        Faq saved =
-		                faqRepo.save(existing);
+			existing.setQuestion(faq.getQuestion());
+			existing.setAnswer(faq.getAnswer());
+			existing.setPriority(faq.getPriority());
+			existing.setIsActive(faq.getIsActive());
+			if (faq.getAreaId() != null) {
+				existing.setArea(resolveArea(faq.getAreaId()));
+			}
+			existing.setUploadedAt(LocalDateTime.now());
+			Faq saved = faqRepo.save(existing);
 
-		        return mapper.toResponse(saved);
+			return mapper.toResponse(saved);
 		}
 
-	private Area resolveArea(Long areaId, Long organizationId) {
-		if (areaId == null) {
-			return null;
-		}
-		Area area = areaRepository.findById(areaId)
-				.orElseThrow(() -> new RuntimeException("Area not found"));
-		if (area.getOrganization() == null || !area.getOrganization().getId().equals(organizationId)) {
-			throw new AccessDeniedException("Area does not belong to the authenticated user's organization");
-		}
-		return area;
-	}
+
 
 	@Override
 	public Optional<FaqResponse> findById(Long id) {
-
-	    return faqRepo.findById(id).map(mapper::toResponse);
+	    return faqRepo.findByIdAndOrganizationId(id, currentUserProvider.organizationId())
+	    		.map(mapper::toResponse);
 	}
 
 	@Override
-	public Optional<FaqResponse> findByQuestion(String question, Long organizationId) {
-		return faqRepo.findFirstByQuestionAndOrganizationId(question, organizationId).map(mapper::toResponse);
+	public Optional<FaqResponse> findByQuestion(String question) {
+		return faqRepo.findFirstByQuestionAndOrganizationId(question, currentUserProvider.organizationId())
+				.map(mapper::toResponse);
 	}
 
 	@Override
 	public List <FaqResponse>findByOrganization(Long organizationId) {
+		currentUserProvider.assertSameOrganization(organizationId);
 		return faqRepo.findByOrganizationId(organizationId)
 				  .stream()
 		            .map(mapper::toResponse)
@@ -102,6 +109,7 @@ public class FaqServiceImpl implements FaqService{
 
 	@Override
 	public List <FaqResponse> findByArea(Long areaId) {
+		resolveArea(areaId);
 		return faqRepo.findByAreaId(areaId)
 				.stream()
 	            .map(mapper::toResponse)
@@ -109,22 +117,16 @@ public class FaqServiceImpl implements FaqService{
 	}
 
 	@Override
-	public List<FaqResponse> findActiveByOrganization(Long organizationId) {
-		return faqRepo.findByOrganizationIdAndIsActiveTrue(organizationId)
+	public List<FaqResponse> findActive() {
+		return faqRepo.findByOrganizationIdAndIsActiveTrue(currentUserProvider.organizationId())
 				.stream()
 	            .map(mapper::toResponse)
 	            .toList();
 	}
 
 	@Override
-	public boolean belongsToOrganization(Long id, Long organizationId) {
-		return faqRepo.existsByIdAndOrganizationId(id, organizationId);
-	}
-
-	@Override
 	public void delete(Long id) {
-		faqRepo.deleteById(id);
-
+		faqRepo.delete(loadOwned(id));
 	}
 
 

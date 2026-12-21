@@ -39,7 +39,10 @@ public class Organization {
 	    private String secondaryColor;
 	    
 	    private String faviconUrl;
-	    
+
+	    // Ícono del bot en el chat. Como logo y favicon, lo maneja solo uploadAvatar.
+	    private String avatarUrl;
+
 	    @Column(unique = true)
 	    private String domain;
 	    

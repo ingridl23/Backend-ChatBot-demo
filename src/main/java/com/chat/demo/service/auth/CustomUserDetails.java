@@ -27,6 +27,29 @@ public class CustomUserDetails implements UserDetails {
 	    }
 */
 	    
+	    
+	/**
+	 * 
+	 * Cada rol genera múltiples authorities: una para el rol en sí y una por cada permiso del rol. Imaginá este escenario:
+
+Usuario tiene:
+  - Rol ADMIN
+      - Permiso: USER_CREATE
+      - Permiso: USER_DELETE
+  - Rol EDITOR
+      - Permiso: POST_EDIT
+
+Con map, cada rol devolvería un Stream<SimpleGrantedAuthority>, y el resultado sería un Stream<Stream<SimpleGrantedAuthority>> — un stream anidado, que no es lo que querés.
+
+Con flatMap, cada rol devuelve un stream de authorities y los aplana todos en un solo stream. El resultado final es:
+
+ROLE_ADMIN, USER_CREATE, USER_DELETE, ROLE_EDITOR, POST_EDIT
+
+Todo en una sola lista plana, que es exactamente lo que Spring Security espera recibir de getAuthorities().
+	 * 
+	 * */    
+	    
+	   
 	    @Override
 	    public Collection<? extends GrantedAuthority> getAuthorities() {
 	        return user.getRoles().stream()
@@ -49,33 +72,43 @@ public class CustomUserDetails implements UserDetails {
 	    }
 	    
 	    
-	   
-	    
 	    @Override
 	    public String getPassword() {
-	        return user.getPassword();
+	        return user.getPassword() != null ? user.getPassword() : "";
 	    }
+	    
 
 	    @Override
 	    public String getUsername() {
 	        return user.getUserName();
 	    }
 
+	    
 	    @Override
-	    public boolean isAccountNonExpired() { return true; }
+	    public boolean isAccountNonExpired() {
+	    	return Boolean.TRUE.equals(user.getAccountNonExpired());
+	    }
+	    
+	    //{ return true; }
 
 	    @Override
-	    public boolean isAccountNonLocked() { return true; }
+	    public boolean isAccountNonLocked(){
+	    	 return Boolean.TRUE.equals(user.getAccountNonLocked());
+	    	
+	    }
+	    //{ return true; }
 
 	    @Override
-	    public boolean isCredentialsNonExpired() { return true; }
+	    public boolean isCredentialsNonExpired() {
+	    	return Boolean.TRUE.equals(user.getCredentialsNonExpired());
+	    }
+	    //{ return true; }
 
 	    @Override
 	    public boolean isEnabled() { return Boolean.TRUE.equals(user.getEnabled()); }
 
-		public User getUser() {
-			return user;
-		}
+	   
 	}
+
 
 

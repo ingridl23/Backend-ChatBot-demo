@@ -2,12 +2,16 @@ package com.chat.demo.service.rag.impl;
 
 import java.time.LocalDateTime;
 import java.util.HashSet;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.util.unit.DataSize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,15 +41,30 @@ import lombok.RequiredArgsConstructor;
 
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import com.chat.demo.exception.ResourceNotFoundException;
+import com.chat.demo.exception.ApiException;
+import com.chat.demo.exception.BadRequestException;
 
 @Service
 @RequiredArgsConstructor
 public class DocumentServiceImpl implements DocumentService {
 
 	private static final Logger log = LoggerFactory.getLogger(DocumentServiceImpl.class);
+	private static final byte[] PDF_MAGIC = "%PDF-".getBytes(StandardCharsets.US_ASCII);
+
+	// Directorio donde se guardan los PDFs (por defecto "uploads", relativo al working dir).
+	@Value("${app.storage.documents-path:uploads}")
+	private String documentsPath;
+
+	// Mismo límite que el multipart de Spring, para tener una única fuente de verdad.
+	@Value("${spring.servlet.multipart.max-file-size:10MB}")
+	private DataSize maxFileSize;
 
 	private final DocumentRepository documentRepository;
 	private final DocumentChunkRepository chunkRepository;
@@ -63,16 +82,16 @@ public class DocumentServiceImpl implements DocumentService {
 		DocumentStored entity = mapper.toEntity(document);
 	    
 		DocumentStatus status = docStatusRepo.findById(document.getStatusId())
-	            .orElseThrow(() -> new RuntimeException("Status not found"));
+	            .orElseThrow(() -> new ResourceNotFoundException("Status not found"));
 
 	    Set<Area> areas = resolveAreas(document.getAreaIds(), document.getOrganizationId());
 
 	    Organization organization = organizationRepo
 	            .findById(document.getOrganizationId())
-	            .orElseThrow(() -> new RuntimeException("Organization not found"));
+	            .orElseThrow(() -> new ResourceNotFoundException("Organization not found"));
 
 	    User user = userRepo.findById(document.getUploadedById())
-	            .orElseThrow(() -> new RuntimeException("User not found"));
+	            .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
 
 	    entity.setStatus(status);
@@ -89,11 +108,13 @@ public class DocumentServiceImpl implements DocumentService {
 	}
 
 	@Override
-	public DocumentResponse update(Long id, DocumentRequest document) {
+	public DocumentResponse update(Long id, DocumentRequest document, Long callerOrganizationId, Long callerAreaId) {
 
-	    DocumentStored existing = documentRepository.findById(id)
+	    DocumentStored existing = documentRepository.findByIdAndOrganizationId(id, callerOrganizationId)
 	            .orElseThrow(() ->
-	                    new RuntimeException("Document not found"));
+	                    new ResourceNotFoundException("Document not found"));
+
+	    assertAreaOwnership(existing, callerAreaId);
 
 	    existing.setTitle(document.getTitle());
 	    existing.setFileSize(document.getFileSize());
@@ -107,7 +128,7 @@ public class DocumentServiceImpl implements DocumentService {
 	        DocumentStatus docStatus =
 	                docStatusRepo.findById(document.getStatusId())
 	                .orElseThrow(() ->
-	                        new RuntimeException("Document status not found"));
+	                        new ResourceNotFoundException("Document status not found"));
 
 	        existing.setStatus(docStatus);
 	    }
@@ -115,7 +136,7 @@ public class DocumentServiceImpl implements DocumentService {
 	    // AREAS
 
 	    if (document.getAreaIds() != null) {
-	        existing.setAreas(resolveAreas(document.getAreaIds(), existing.getOrganization().getId()));
+	        existing.setAreas(resolveAreas(document.getAreaIds(), callerOrganizationId));
 	    }
 
 	    DocumentStored saved =
@@ -124,21 +145,34 @@ public class DocumentServiceImpl implements DocumentService {
 	    return mapper.toResponse(saved);
 	}
 
-	// Las áreas asignadas a un documento tienen que ser de la misma organización que el
-	// documento (el SUPER_ADMIN carga documentos para cualquier organización, así que no
-	// alcanza con validar contra la organización del que llama).
+	// callerAreaId == null (admin general) => sin restricción. Si no, el documento debe
+	// tener asignada esa área explícitamente (un AREA_ADMIN no puede tocar documentos
+	// globales ni de otras áreas).
+	private void assertAreaOwnership(DocumentStored document, Long callerAreaId) {
+	    if (callerAreaId == null) {
+	        return;
+	    }
+	    boolean owns = document.getAreas() != null
+	            && document.getAreas().stream().anyMatch(a -> a.getId().equals(callerAreaId));
+	    if (!owns) {
+	        throw new AccessDeniedException("AREA_ADMIN cannot modify a document outside their area");
+	    }
+	}
+
+	// Las áreas deben existir y pertenecer a la organización del documento: un id de área
+	// de otra organización se rechaza igual que uno inexistente.
 	private Set<Area> resolveAreas(List<Long> areaIds, Long organizationId) {
 	    if (areaIds == null || areaIds.isEmpty()) {
 	        return new HashSet<>();
 	    }
 	    Set<Area> areas = new HashSet<>(areaRepo.findAllById(areaIds));
 	    if (areas.size() != new HashSet<>(areaIds).size()) {
-	        throw new RuntimeException("One or more areaIds not found");
+	        throw new BadRequestException("One or more areaIds not found");
 	    }
-	    boolean allInOrganization = areas.stream().allMatch(a -> a.getOrganization() != null
-	            && a.getOrganization().getId().equals(organizationId));
-	    if (!allInOrganization) {
-	        throw new AccessDeniedException("One or more areas do not belong to the document's organization");
+	    boolean foreignArea = areas.stream()
+	            .anyMatch(a -> a.getOrganization() == null || !a.getOrganization().getId().equals(organizationId));
+	    if (foreignArea) {
+	        throw new AccessDeniedException("One or more areas do not belong to the organization");
 	    }
 	    return areas;
 	}
@@ -191,9 +225,11 @@ public class DocumentServiceImpl implements DocumentService {
 
 	@Override
 	@Transactional
-	public void delete(Long id) {
-		DocumentStored document = documentRepository.findById(id)
-				.orElseThrow(() -> new RuntimeException("Document not found: " + id));
+	public void delete(Long id, Long callerOrganizationId, Long callerAreaId) {
+		DocumentStored document = documentRepository.findByIdAndOrganizationId(id, callerOrganizationId)
+				.orElseThrow(() -> new ResourceNotFoundException("Document not found: " + id));
+
+		assertAreaOwnership(document, callerAreaId);
 
 		chunkRepository.deleteByDocumentId(id);
 
@@ -201,7 +237,7 @@ public class DocumentServiceImpl implements DocumentService {
 				"DELETE FROM vector_store WHERE (metadata->>'documentId')::bigint = ?", id);
 
 		try {
-			Files.deleteIfExists(Paths.get(document.getFilePath()));
+			deleteStoredFile(document.getFilePath());
 		} catch (Exception e) {
 			log.warn("Could not delete file {}: {}", document.getFilePath(), e.getMessage());
 		}
@@ -222,104 +258,134 @@ public class DocumentServiceImpl implements DocumentService {
 	@Override
 	public DocumentResponse upload(MultipartFile file, String title, Long organizationId, List<Long> areaIds, Long statusId,
 			Long uploadedById) {
-	
-		 try {
 
-			  // Validar que sea PDF
-			    if (file.isEmpty()) {
-			        throw new RuntimeException("File is empty");
-			    }
+		// Validaciones antes de tocar el disco.
+		if (file == null || file.isEmpty()) {
+			throw new BadRequestException("File is empty");
+		}
+		if (!"application/pdf".equals(file.getContentType())) {
+			throw new BadRequestException("Only PDF files are allowed, received: " + file.getContentType());
+		}
+		String originalName = file.getOriginalFilename();
+		if (originalName == null || !originalName.toLowerCase().endsWith(".pdf")) {
+			throw new BadRequestException("File must have .pdf extension");
+		}
+		if (file.getSize() > maxFileSize.toBytes()) {
+			throw new BadRequestException("File exceeds maximum size of " + maxFileSize.toMegabytes() + "MB");
+		}
+		assertPdfMagicBytes(file);
 
-			    String contentType = file.getContentType();
-			    String originalName = file.getOriginalFilename();
+		// El nombre en disco es siempre un UUID generado acá: el nombre original del cliente
+		// nunca forma parte de la ruta (evita path traversal tipo "../../x.pdf").
+		Path storageDir = storageDir();
+		Path filePath = storageDir.resolve(UUID.randomUUID() + ".pdf").normalize();
+		if (!filePath.startsWith(storageDir)) {
+			throw new IllegalStateException("Resolved file path escapes the storage directory");
+		}
 
-			    if (contentType == null || !contentType.equals("application/pdf")) {
-			        throw new RuntimeException("Only PDF files are allowed");
-			    }
+		DocumentStored saved = null;
+		try {
+			Files.createDirectories(storageDir);
+			try (InputStream in = file.getInputStream()) {
+				Files.copy(in, filePath);
+			}
 
-			    if (originalName != null && !originalName.toLowerCase().endsWith(".pdf")) {
-			        throw new RuntimeException("File must have .pdf extension");
-			    }
+			DocumentStatus status = docStatusRepo.findById(statusId)
+					.orElseThrow(() -> new ResourceNotFoundException("Status not found"));
 
-			    // Validar tamaño (ej: máximo 20MB)
-			    long maxSize = 20 * 1024 * 1024;
-			    if (file.getSize() > maxSize) {
-			        throw new RuntimeException("File exceeds maximum size of 20MB");
-			    }
+			Set<Area> areas = resolveAreas(areaIds, organizationId);
 
-			    // ... 
-		       // carpeta uploads /documents
+			Organization organization = organizationRepo.findById(organizationId)
+					.orElseThrow(() -> new ResourceNotFoundException("Organization not found"));
 
-		        String uploadDir = "uploads/";
+			User user = userRepo.findById(uploadedById)
+					.orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
-		        Files.createDirectories(Paths.get(uploadDir));
+			DocumentStored document = DocumentStored.builder()
+					.title(title)
+					// Solo informativo (se muestra y va a la metadata del RAG); no se usa como ruta.
+					.fileName(sanitizeDisplayName(originalName))
+					.mimeType(file.getContentType())
+					.fileSize(file.getSize())
+					.filePath(filePath.toString())
+					.status(status)
+					.areas(areas)
+					.organization(organization)
+					.uploadedBy(user)
+					.createdAt(LocalDateTime.now())
+					.uploadedAt(LocalDateTime.now())
+					.build();
 
-		        // nombre archivo
+			saved = documentRepository.save(document);
+			log.info("Document saved with id={}", saved.getId());
 
-		        String fileName =
-		                System.currentTimeMillis()
-		                + "_"
-		                + file.getOriginalFilename();
+			ragService.ingestDocument(saved.getId());
+			log.info("RAG ingestion completed for documentId={}", saved.getId());
 
-		        // path final
+			return mapper.toResponse(saved);
 
-		        Path filePath =
-		                Paths.get(uploadDir, fileName);
+		} catch (Exception e) {
+			// No dejar archivos huérfanos en disco si falla la persistencia o la ingesta.
+			// ingestDocument es transaccional (no deja chunks a medias): si falló, también se
+			// borra la fila del documento, que si no quedaría listada sin que el chat pueda usarla.
+			if (saved != null) {
+				try {
+					documentRepository.deleteById(saved.getId());
+				} catch (RuntimeException cleanupError) {
+					log.warn("Could not delete document {} after failed ingestion: {}", saved.getId(),
+							cleanupError.getMessage());
+				}
+			}
+			try {
+				Files.deleteIfExists(filePath);
+			} catch (IOException cleanupError) {
+				log.warn("Could not clean up {} after failed upload: {}", filePath, cleanupError.getMessage());
+			}
+			// Errores de dominio (404/400) y de permisos (403) llegan tal cual al cliente.
+			if (e instanceof ApiException || e instanceof AccessDeniedException) {
+				throw (RuntimeException) e;
+			}
+			log.error("Upload failed", e);
+			throw new RuntimeException("Upload failed", e);
+		}
+	}
 
-		        // guardar físico
+	// Solo borra archivos que estén dentro del directorio de almacenamiento.
+	private void deleteStoredFile(String storedPath) throws IOException {
+		if (storedPath == null) {
+			return;
+		}
+		Path path = Paths.get(storedPath).toAbsolutePath().normalize();
+		if (!path.startsWith(storageDir())) {
+			log.warn("Refusing to delete file outside storage directory: {}", storedPath);
+			return;
+		}
+		Files.deleteIfExists(path);
+	}
 
-		        Files.copy(file.getInputStream(), filePath);
+	private Path storageDir() {
+		return Paths.get(documentsPath).toAbsolutePath().normalize();
+	}
 
-		        // buscar relaciones
+	// Un PDF real empieza con "%PDF-"; el Content-Type y la extensión los controla el cliente.
+	private void assertPdfMagicBytes(MultipartFile file) {
+		byte[] header = new byte[PDF_MAGIC.length];
+		try (InputStream in = file.getInputStream()) {
+			int read = in.readNBytes(header, 0, header.length);
+			if (read != header.length || !Arrays.equals(header, PDF_MAGIC)) {
+				throw new BadRequestException("File content is not a valid PDF");
+			}
+		} catch (IOException e) {
+			throw new RuntimeException("Could not read uploaded file", e);
+		}
+	}
 
-		        DocumentStatus status =
-		                docStatusRepo.findById(statusId)
-		                .orElseThrow(() ->
-		                        new RuntimeException("Status not found"));
-
-		        Set<Area> areas = resolveAreas(areaIds, organizationId);
-
-		        Organization organization =
-		                organizationRepo.findById(organizationId)
-		                .orElseThrow(() ->
-		                        new RuntimeException("Organization not found"));
-
-		        User user =
-		                userRepo.findById(uploadedById)
-		                .orElseThrow(() ->
-		                        new RuntimeException("User not found"));
-
-		        // crear entidad
-
-		        DocumentStored document =
-		                DocumentStored.builder()
-		                .title(title)
-		                .fileName(fileName)
-		                .mimeType(file.getContentType())
-		                .fileSize(file.getSize())
-		                .filePath(filePath.toString())
-		                .status(status)
-		                .areas(areas)
-		                .organization(organization)
-		                .uploadedBy(user)
-		                .createdAt(LocalDateTime.now())
-		                .uploadedAt(LocalDateTime.now())
-		                .build();
-
-		        DocumentStored saved =
-		                documentRepository.save(document);
-		        log.info("Document saved with id={}", saved.getId());
-
-		        ragService.ingestDocument(saved.getId());
-		        log.info("RAG ingestion completed for documentId={}", saved.getId());
-
-		        return mapper.toResponse(saved);
-
-		    } catch (Exception e) {
-		        log.error("Upload failed", e);
-		        throw new RuntimeException("Upload failed", e);
-		    }
-		
+	// Deja solo el último segmento del nombre y caracteres seguros, con un largo acotado.
+	private String sanitizeDisplayName(String originalName) {
+		String name = originalName.replace('\\', '/');
+		name = name.substring(name.lastIndexOf('/') + 1);
+		name = name.replaceAll("[^\\p{L}\\p{N}._ -]", "_");
+		return name.length() > 200 ? name.substring(name.length() - 200) : name;
 	}
 
 }
