@@ -27,6 +27,7 @@ import com.chat.demo.repository.ConversationRepository;
 import com.chat.demo.repository.MessageRepository;
 import com.chat.demo.repository.SenderTypeRepository;
 import com.chat.demo.repository.UserRepository;
+import com.chat.demo.security.CurrentUserProvider;
 
 @ExtendWith(MockitoExtension.class)
 class MessageServiceImplTest {
@@ -35,13 +36,23 @@ class MessageServiceImplTest {
     @Mock UserRepository userRepository;
     @Mock ConversationRepository conversationRepository;
     @Mock SenderTypeRepository senderTypeRepository;
+    @Mock CurrentUserProvider currentUserProvider;
 
     MessageServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new MessageServiceImpl(messageRepository, new MessageMapper(), userRepository,
-                conversationRepository, senderTypeRepository);
+                conversationRepository, senderTypeRepository, currentUserProvider);
+    }
+
+    // Usuario autenticado (id 1, organización 5) dueño de la conversación 10.
+    private void givenOwnConversation() {
+        User user = User.builder().id(1L).build();
+        when(currentUserProvider.requireUser()).thenReturn(user);
+        when(currentUserProvider.organizationId()).thenReturn(5L);
+        when(conversationRepository.findByIdAndUserOrganizationId(10L, 5L))
+                .thenReturn(Optional.of(Conversation.builder().id(10L).user(user).build()));
     }
 
     private MessageRequest request(Long senderTypeId) {
@@ -51,10 +62,8 @@ class MessageServiceImplTest {
     @Test
     void saveIgnoresSenderTypeFromBodyAndUsesUserType() {
         SenderType userType = SenderType.builder().id(1L).name("USER").build();
-        when(userRepository.findById(1L)).thenReturn(Optional.of(User.builder().id(1L).build()));
-        when(conversationRepository.findById(10L))
-                .thenReturn(Optional.of(Conversation.builder().id(10L).build()));
-        when(senderTypeRepository.findByNameIgnoreCase(MessageServiceImpl.USER_SENDER_TYPE))
+        givenOwnConversation();
+        when(senderTypeRepository.findFirstByNameIgnoreCase(MessageServiceImpl.USER_SENDER_TYPE))
                 .thenReturn(Optional.of(userType));
         when(messageRepository.save(any(Message.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -70,10 +79,8 @@ class MessageServiceImplTest {
 
     @Test
     void saveFailsClearlyWhenUserSenderTypeIsMissing() {
-        when(userRepository.findById(1L)).thenReturn(Optional.of(User.builder().id(1L).build()));
-        when(conversationRepository.findById(10L))
-                .thenReturn(Optional.of(Conversation.builder().id(10L).build()));
-        when(senderTypeRepository.findByNameIgnoreCase(MessageServiceImpl.USER_SENDER_TYPE))
+        givenOwnConversation();
+        when(senderTypeRepository.findFirstByNameIgnoreCase(MessageServiceImpl.USER_SENDER_TYPE))
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.save(request(null)))

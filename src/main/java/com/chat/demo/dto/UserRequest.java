@@ -25,9 +25,9 @@ public class UserRequest {
 	private Boolean enabled ;
 	// Lo sobreescribe el controller desde el JWT del admin autenticado; no se toma del cliente.
 	private Long organizationId;
-	@NotNull
+	// Obligatorios para un ADMIN (lo valida UserController); si el alta la hace un AREA_ADMIN
+	// se ignoran: el integrante queda en su área y con rol USER.
 	private Long areaId;
-	@NotNull
 	private Set<Long> rolesId;
 	
 	

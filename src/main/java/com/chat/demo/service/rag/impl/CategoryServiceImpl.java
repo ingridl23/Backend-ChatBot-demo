@@ -10,6 +10,7 @@ import com.chat.demo.repository.CategoryRepository;
 import com.chat.demo.service.rag.CategoryService;
 
 import lombok.RequiredArgsConstructor;
+import com.chat.demo.exception.ResourceNotFoundException;
 @Service
 @RequiredArgsConstructor
 public class CategoryServiceImpl implements CategoryService{
@@ -25,7 +26,7 @@ public class CategoryServiceImpl implements CategoryService{
 	    public Category update(Long id, Category category) {
 
 	        Category existing = categoryRepository.findById(id)
-	                .orElseThrow(() -> new RuntimeException("Category not found"));
+	                .orElseThrow(() -> new ResourceNotFoundException("Category not found"));
 
 	        existing.setName(category.getName());
 	        existing.setParent(category.getParent());

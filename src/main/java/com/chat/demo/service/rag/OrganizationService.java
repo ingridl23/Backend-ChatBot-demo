@@ -32,4 +32,9 @@ public interface OrganizationService {
 
 	    Optional<BrandingFile> loadFavicon(Long id);
 
+	    // Ícono del bot en el chat.
+	    OrganizationRequest uploadAvatar(Long id, MultipartFile file);
+
+	    Optional<BrandingFile> loadAvatar(Long id);
+
 }

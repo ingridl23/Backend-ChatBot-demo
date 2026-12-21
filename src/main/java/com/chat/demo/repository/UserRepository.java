@@ -22,4 +22,8 @@ public interface UserRepository extends JpaRepository<User, Long>{
 
     @Query("SELECT u FROM User u LEFT JOIN FETCH u.organization LEFT JOIN FETCH u.roles WHERE u.area.id = :areaId")
     List<User> findByAreaId(@Param("areaId") Long areaId);
+    
+    Optional<User> findByEmail(String email);
+    
+    
 }

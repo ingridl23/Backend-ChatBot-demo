@@ -32,8 +32,7 @@ public class OrganizationMapper {
 	        dto.setPrimaryColor(entity.getPrimaryColor());
 	        dto.setSecondaryColor(entity.getSecondaryColor());
 	        dto.setFaviconUrl(entity.getFaviconUrl());
-	        dto.setFaviconUrl(entity.getFaviconUrl());
-	        dto.setFaviconUrl(entity.getFaviconUrl());
+	        dto.setAvatarUrl(entity.getAvatarUrl());
 	        dto.setDomain(entity.getDomain());
 	        dto.setSupportEmail(entity.getSupportEmail());
 	       

@@ -10,7 +10,8 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 import javax.crypto.SecretKey;
 import io.jsonwebtoken.io.Decoders;
-
+import com.chat.demo.exception.BadRequestException;
+import io.jsonwebtoken.JwtException;
 @Service
 public class JwtService {
 
@@ -47,4 +48,40 @@ public class JwtService {
                 .parseSignedClaims(token)
                 .getPayload();
     }
+    
+    /*** Genera un token temporal de 5 minutos para el flujo 2FA **/
+    
+    public String generateTempToken(String username) {
+    	return Jwts.builder()
+    			.subject(username)
+    			.claim("type", "2fa_pending")
+    			.issuedAt(new Date())
+    			.expiration(new Date(System.currentTimeMillis()+5*60*1000)) // 5 minutos
+    			.signWith(SECRET, Jwts.SIG.HS256)
+    			.compact();
+    }
+    
+    /***** Valida un token temporal 2FA y devuelve username. **/
+    
+    public String validateTempToken(String token) {
+    	try {
+    		Claims claims = Jwts.parser()
+    				.verifyWith(SECRET)
+    				.build()
+    				.parseSignedClaims(token)
+    				.getPayload();
+    		
+    		String type = claims.get("type", String.class);
+    		if(!"2fa_pending".equals(type)) {
+    			throw new BadRequestException ("Invalid token type");
+    			
+    		}
+    		
+    		return claims.getSubject();
+    	}catch (JwtException e) {
+    		throw new BadRequestException("Invalid or expired temporary token");
+    			
+    	}
+    }
+    
 }

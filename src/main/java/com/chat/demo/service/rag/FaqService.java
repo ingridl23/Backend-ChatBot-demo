@@ -15,15 +15,13 @@ public interface FaqService {
 
 	    Optional<FaqResponse> findById(Long id);
 
-	    Optional<FaqResponse> findByQuestion(String question, Long organizationId);
+	    Optional<FaqResponse> findByQuestion(String question);
 
 	    List<FaqResponse> findByOrganization(Long organizationId);
 
 	    List<FaqResponse> findByArea(Long areaId);
 
-	    List<FaqResponse> findActiveByOrganization(Long organizationId);
-
-	    boolean belongsToOrganization(Long id, Long organizationId);
+	    List<FaqResponse> findActive();
 
 	    void delete(Long id);
 }

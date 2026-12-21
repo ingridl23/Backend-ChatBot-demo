@@ -6,6 +6,7 @@ import com.chat.demo.model.Area;
 import com.chat.demo.repository.AreaRepository;
 import com.chat.demo.service.rag.AreaService;
 import lombok.RequiredArgsConstructor;
+import com.chat.demo.exception.ResourceNotFoundException;
 
 @Service
 @RequiredArgsConstructor
@@ -21,7 +22,7 @@ public class AreaServiceImpl implements AreaService{
 	@Override
 	public Area update(Long id, Area area) {
 		   Area existing = areaRepository.findById(id)
-	                .orElseThrow(() -> new RuntimeException("Area not found"));
+	                .orElseThrow(() -> new ResourceNotFoundException("Area not found"));
 
 	        existing.setName(area.getName());
 	        existing.setDescription(area.getDescription());

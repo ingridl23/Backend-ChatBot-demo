@@ -12,13 +12,19 @@ public class AISettingsMapper {
     public AISettings toEntity(AISettingsRequest dto) {
 
         return AISettings.builder()
-                .modelName(dto.getModelName())
+                .modelName(blankToNull(dto.getModelName()))
                 .temperature(dto.getTemperature())
                 .systemPrompt(dto.getSystemPrompt())
+                .adminInstructions(blankToNull(dto.getAdminInstructions()))
                 .maxTokens(dto.getMaxTokens())
-                .provider(dto.getProvider())
+                .provider(blankToNull(dto.getProvider()))
                 .active(dto.getActive())
                 .build();
+    }
+
+    // Proveedor/modelo vacíos se guardan como null: "usar la cadena y el modelo por defecto".
+    public static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     public AISettingsRequest toResponse(AISettings entity) {
@@ -28,6 +34,7 @@ public class AISettingsMapper {
         dto.setModelName(entity.getModelName());
         dto.setTemperature(entity.getTemperature());
         dto.setSystemPrompt(entity.getSystemPrompt());
+        dto.setAdminInstructions(entity.getAdminInstructions());
         dto.setMaxTokens(entity.getMaxTokens());
         dto.setProvider(entity.getProvider());
         dto.setActive(entity.getActive());

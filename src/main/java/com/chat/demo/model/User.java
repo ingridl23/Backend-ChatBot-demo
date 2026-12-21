@@ -1,7 +1,8 @@
 package com.chat.demo.model;
-
 import jakarta.persistence.*;
 import lombok.*;
+
+import org.hibernate.annotations.ColumnDefault;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -13,6 +14,7 @@ import java.util.Set;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
+
 public class User {
 
     @Id
@@ -28,10 +30,50 @@ public class User {
     @Column(unique = true, nullable = false)
     private String email;
 
-    @Column(nullable = false)
+    @Column(nullable = true)
     private String password;
 
+    @Column(nullable = false)
     private Boolean enabled ;
+    
+
+@Builder.Default
+    @Column (nullable = false)
+    @ColumnDefault("true")
+    private Boolean accountNonLocked = true;
+    
+
+@Builder.Default
+    @Column (nullable = false)
+    @ColumnDefault("true")
+    private Boolean accountNonExpired = true;
+
+    @Builder.Default
+    @Column (nullable = false)
+    @ColumnDefault("true")
+    private Boolean credentialsNonExpired = true;
+    
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    @ColumnDefault("'LOCAL'")
+    private AuthProvider authProvider = AuthProvider.LOCAL;
+
+    private String googleId;
+    
+    @Builder.Default
+    @Column(nullable = false)
+    @ColumnDefault("false")
+    private Boolean twoFactorEnabled = false;
+    
+    private String twoFactorSecret;
+    
+    
+    
+    
+    
+    
+    
     
     @ManyToOne
     @JoinColumn(name = "organization_id")

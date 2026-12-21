@@ -5,10 +5,10 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.test.context.SpringBootTest;
 
 /**
- * Levanta el contexto completo de Spring (incluye la validación de las queries derivadas
- * de los repositorios). Necesita Postgres con pgvector y las variables de entorno de la
- * aplicación (SPRING_DATASOURCE_*, JWT_SECRET, GROQ_API_KEY), por eso solo corre cuando
- * SPRING_DATASOURCE_URL está definida; sin base configurada se saltea en vez de fallar.
+ * Levanta el contexto completo de Spring: valida el wiring de beans, las queries derivadas de
+ * los repositorios y las migraciones de Flyway contra una base real. Por eso solo corre si está
+ * definida SPRING_DATASOURCE_URL (además necesita las demás variables de entorno requeridas,
+ * como JWT_SECRET y GROQ_API_KEY); sin base se saltea en lugar de fallar.
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "SPRING_DATASOURCE_URL", matches = ".+")

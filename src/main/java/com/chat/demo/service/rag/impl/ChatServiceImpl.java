@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 
 import com.chat.demo.dto.ChatRequest;
 import com.chat.demo.dto.ChatResponse;
+import com.chat.demo.dto.ChatStreamEvent;
 //import com.chat.demo.mapper.MessageMapper;
 import com.chat.demo.service.rag.ChatService;
 
@@ -32,7 +33,7 @@ public class ChatServiceImpl implements ChatService {
     }
     
     @Override
-    public Flux<String> askStream(ChatRequest request) {
+    public Flux<ChatStreamEvent> askStream(ChatRequest request) {
         return ragService.askStream(request);
     }
 }
