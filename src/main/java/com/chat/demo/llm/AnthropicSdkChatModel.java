@@ -2,6 +2,7 @@ package com.chat.demo.llm;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -101,17 +102,37 @@ public class AnthropicSdkChatModel implements ChatModel {
         MessageCreateParams params = toParams(prompt);
         // El SDK expone el stream como java.util.stream bloqueante: se consume en un hilo
         // de boundedElastic y se cierra la conexión al terminar o cancelar.
-        return Flux.using(
-                        () -> client.messages().createStreaming(params),
-                        (StreamResponse<RawMessageStreamEvent> response) -> Flux.fromStream(response.stream()),
-                        StreamResponse::close)
-                .subscribeOn(Schedulers.boundedElastic())
-                // Solo deltas de texto; los de thinking no tienen .text().
-                .flatMapIterable(event -> event.contentBlockDelta()
-                        .flatMap(delta -> delta.delta().text())
-                        .map(textDelta -> List.of(textDelta.text()))
-                        .orElse(List.of()))
-                .map(chunk -> new ChatResponse(List.of(new Generation(new AssistantMessage(chunk)))));
+        // Flux.defer: los tokens de entrada (message_start) se guardan por suscripción.
+        return Flux.defer(() -> {
+            AtomicLong inputTokens = new AtomicLong();
+            return Flux.using(
+                            () -> client.messages().createStreaming(params),
+                            (StreamResponse<RawMessageStreamEvent> response) -> Flux.fromStream(response.stream()),
+                            StreamResponse::close)
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .flatMapIterable(event -> toChunks(event, inputTokens));
+        });
+    }
+
+    /**
+     * Un evento del stream como fragmentos de ChatResponse: los deltas de texto (los de thinking
+     * no tienen .text()) y, con el message_delta final, un fragmento sin texto que solo trae el
+     * uso de tokens (los de entrada llegan en message_start, los de salida acumulados al final).
+     */
+    static List<ChatResponse> toChunks(RawMessageStreamEvent event, AtomicLong inputTokens) {
+        event.messageStart().ifPresent(start -> inputTokens.set(start.message().usage().inputTokens()));
+        if (event.messageDelta().isPresent()) {
+            var usage = event.messageDelta().get().usage();
+            long input = usage.inputTokens().orElse(inputTokens.get());
+            ChatResponseMetadata metadata = ChatResponseMetadata.builder()
+                    .usage(new DefaultUsage((int) input, (int) usage.outputTokens()))
+                    .build();
+            return List.of(new ChatResponse(List.of(new Generation(new AssistantMessage(""))), metadata));
+        }
+        return event.contentBlockDelta()
+                .flatMap(delta -> delta.delta().text())
+                .map(textDelta -> List.of(new ChatResponse(List.of(new Generation(new AssistantMessage(textDelta.text()))))))
+                .orElse(List.of());
     }
 
     MessageCreateParams toParams(Prompt prompt) {

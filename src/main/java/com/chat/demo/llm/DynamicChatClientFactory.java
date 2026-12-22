@@ -96,7 +96,9 @@ public class DynamicChatClientFactory {
                 .build();
         return OpenAiChatModel.builder()
                 .openAiApi(api)
-                .defaultOptions(OpenAiChatOptions.builder().model(config.getDefaultModel().trim()).build())
+                // streamUsage: en streaming el uso de tokens llega en el último fragmento (query_logs).
+                .defaultOptions(OpenAiChatOptions.builder().model(config.getDefaultModel().trim())
+                        .streamUsage(true).build())
                 .retryTemplate(retryTemplate(config.getMaxRetries()))
                 .build();
     }
