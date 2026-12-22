@@ -46,7 +46,7 @@ class RagServiceImplRetrievalTest {
                 mock(ConversationMemoryService.class), mock(LlmOptionsResolver.class), mock(LlmExecutor.class),
                 new Guardrails(new GuardrailProperties(2000, 4000, 0, GuardrailProperties.PromptGuard.disabled()),
                         PromptGuardClassifier.disabled()),
-                new RagProperties(mode, 0.3));
+                new RagProperties(mode, 0.3), mock(com.chat.demo.service.rag.QueryLogService.class));
     }
 
     private static Document chunk(String text, long documentId) {

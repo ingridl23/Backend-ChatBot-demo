@@ -85,6 +85,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/permissions/**").hasRole("ADMIN")
                         // Proveedores de LLM (API keys globales de la plataforma) y guardrails.
                         .requestMatchers("/api/llm-providers/**").hasRole("SUPER_ADMIN")
+                        // Panel de Sistemas: estadísticas, exportaciones CSV y mantenimiento de la base.
+                        .requestMatchers("/api/platform/**").hasRole("SUPER_ADMIN")
                         // Escritura de documentos solo SUPER_ADMIN (@PreAuthorize en DocumentController).
                         .requestMatchers("/api/documents/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN")
                         .requestMatchers("/api/areas/**").hasAnyRole("ADMIN", "USER", "AREA_ADMIN")

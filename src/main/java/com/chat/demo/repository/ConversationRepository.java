@@ -1,5 +1,6 @@
 package com.chat.demo.repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,4 +18,6 @@ public interface ConversationRepository extends JpaRepository<Conversation, Long
     Optional<Conversation> findFirstByTitleAndUserId(String title, Long userId);
     // Chat: solo el dueño puede preguntar dentro de una conversación (ni siquiera un ADMIN).
     Optional<Conversation> findByIdAndUserId(Long id, Long userId);
+    // Mantenimiento: conversaciones que la próxima corrida archivaría.
+    long countByCreatedAtBefore(LocalDateTime cutoff);
 }

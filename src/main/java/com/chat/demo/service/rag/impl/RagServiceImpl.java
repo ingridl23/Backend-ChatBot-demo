@@ -52,7 +52,10 @@ import com.chat.demo.repository.DocumentChunkRepository;
 import com.chat.demo.repository.DocumentRepository;
 import com.chat.demo.service.rag.AISettingsService;
 import com.chat.demo.service.rag.ConversationMemoryService;
+import com.chat.demo.service.rag.QueryLogService;
 import com.chat.demo.service.rag.RagService;
+import com.chat.demo.model.QueryOutcome;
+import org.springframework.ai.chat.metadata.Usage;
 
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Flux;
@@ -77,6 +80,7 @@ public class RagServiceImpl implements RagService {
     private final LlmExecutor llmExecutor;
     private final Guardrails guardrails;
     private final RagProperties ragProperties;
+    private final QueryLogService queryLogService;
 
     // --- Constantes de retrieval ---
     private static final int MAX_CHUNKS = 5;
@@ -375,10 +379,50 @@ public class RagServiceImpl implements RagService {
                 verdict.reason(), request.getOrganizationId(), request.getUserId(), conversationId);
     }
 
+    // ===================== REGISTRO DE CONSULTAS (estadísticas) =====================
+
+    // Una fila en query_logs por pregunta; QueryLogService.record nunca lanza excepción.
+    private void recordQuery(ChatRequest request, Long conversationId, QueryOutcome outcome, String provider,
+                             String model, Usage usage, int chunksFound, long startedNanos) {
+        queryLogService.record(new QueryLogService.Entry(request.getOrganizationId(), request.getAreaId(),
+                request.getUserId(), conversationId, request.getQuestion(), outcome, provider, model,
+                usage != null ? usage.getPromptTokens() : null, usage != null ? usage.getCompletionTokens() : null,
+                chunksFound, (System.nanoTime() - startedNanos) / 1_000_000));
+    }
+
+    // Respondida, pero sin ningún fragmento de documento como contexto.
+    private static QueryOutcome answeredOutcome(List<Document> docs) {
+        return docs.isEmpty() ? QueryOutcome.NO_CONTEXT : QueryOutcome.ANSWERED;
+    }
+
+    // Uso informado por el proveedor; los proveedores que no lo informan devuelven 0 (EmptyUsage).
+    static Usage usageOf(org.springframework.ai.chat.model.ChatResponse response) {
+        if (response == null || response.getMetadata() == null) {
+            return null;
+        }
+        Usage usage = response.getMetadata().getUsage();
+        if (usage == null) {
+            return null;
+        }
+        boolean reported = (usage.getPromptTokens() != null && usage.getPromptTokens() > 0)
+                || (usage.getCompletionTokens() != null && usage.getCompletionTokens() > 0);
+        return reported ? usage : null;
+    }
+
+    // Texto de un fragmento del stream; el último fragmento de OpenAI/Groq (solo uso) no trae texto.
+    private static String textOf(org.springframework.ai.chat.model.ChatResponse response) {
+        if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
+            return "";
+        }
+        String text = response.getResult().getOutput().getText();
+        return text != null ? text : "";
+    }
+
     // ===================== ASK (con memoria por conversación) =====================
 
     @Override
     public ChatResponse ask(ChatRequest request) {
+        long started = System.nanoTime();
 
         // Conversación del usuario (o una nueva): la memoria es por conversación y persistida.
         Long conversationId = conversationMemory.resolveConversation(
@@ -387,6 +431,7 @@ public class RagServiceImpl implements RagService {
 
         Guardrails.Verdict verdict = checkInput(request);
         if (!verdict.allowed()) {
+            recordQuery(request, conversationId, QueryOutcome.BLOCKED, null, null, null, 0, started);
             ChatResponse blocked = new ChatResponse();
             blocked.setAnswer(verdict.message());
             blocked.setConversationId(conversationId);
@@ -407,8 +452,9 @@ public class RagServiceImpl implements RagService {
 
         // Cadena de proveedores (el preferido de la organización primero) con fallback
         // automático al siguiente si uno falla (sin créditos, 429, 5xx, timeout...).
-        LlmExecutor.Result<org.springframework.ai.chat.model.ChatResponse> result =
-                llmExecutor.call(llmOptionsResolver.chainFor(settings), provider -> {
+        LlmExecutor.Result<org.springframework.ai.chat.model.ChatResponse> result;
+        try {
+            result = llmExecutor.call(llmOptionsResolver.chainFor(settings), provider -> {
                     org.springframework.ai.chat.model.ChatResponse r = provider.chatClient().prompt()
                             .options(llmOptionsResolver.resolve(provider, settings))
                             .system(systemPrompt)
@@ -422,14 +468,25 @@ public class RagServiceImpl implements RagService {
                     }
                     return r;
                 });
+        } catch (RuntimeException e) {
+            recordQuery(request, conversationId, QueryOutcome.ERROR, null, null, null, docs.size(), started);
+            throw e;
+        }
         LlmProvider provider = result.provider();
         org.springframework.ai.chat.model.ChatResponse llmResponse = result.value();
         String answer = llmResponse.getResult().getOutput().getText();
+        String model = llmResponse.getMetadata() != null && llmResponse.getMetadata().getModel() != null
+                && !llmResponse.getMetadata().getModel().isBlank()
+                ? llmResponse.getMetadata().getModel()
+                : llmOptionsResolver.resolve(provider, settings).getModel();
+        Usage usage = usageOf(llmResponse);
 
         ChatResponse response = new ChatResponse();
         if (guardrails.leaksInternals(answer)) {
             // La respuesta filtra las instrucciones internas: se reemplaza y no se guarda.
             logLeak(conversationId, request);
+            recordQuery(request, conversationId, QueryOutcome.MODERATED, provider.id(), model, usage,
+                    docs.size(), started);
             response.setAnswer(Guardrails.REFUSAL);
             response.setConversationId(conversationId);
             response.setProvider(provider.id());
@@ -441,6 +498,8 @@ public class RagServiceImpl implements RagService {
         Guardrails.Verdict moderation = guardrails.checkAnswer(request.getQuestion(), answer);
         if (!moderation.allowed()) {
             logModerated(conversationId, request, moderation);
+            recordQuery(request, conversationId, QueryOutcome.MODERATED, provider.id(), model, usage,
+                    docs.size(), started);
             response.setAnswer(moderation.message());
             response.setConversationId(conversationId);
             response.setProvider(provider.id());
@@ -450,6 +509,7 @@ public class RagServiceImpl implements RagService {
         // Solo se llega acá si algún proveedor respondió con texto: si fallan todos, la
         // pregunta no queda huérfana en el historial.
         conversationMemory.saveExchange(conversationId, request.getUserId(), request.getQuestion(), answer);
+        recordQuery(request, conversationId, answeredOutcome(docs), provider.id(), model, usage, docs.size(), started);
 
         response.setAnswer(answer);
         response.setConversationId(conversationId);
@@ -457,10 +517,9 @@ public class RagServiceImpl implements RagService {
         if (llmResponse != null && llmResponse.getMetadata() != null) {
             var metadata = llmResponse.getMetadata();
             response.setModel(metadata.getModel());
-            if (metadata.getUsage() != null) {
-                response.setUsage(new ChatResponse.Usage(
-                        metadata.getUsage().getPromptTokens(), metadata.getUsage().getCompletionTokens()));
-            }
+        }
+        if (usage != null) {
+            response.setUsage(new ChatResponse.Usage(usage.getPromptTokens(), usage.getCompletionTokens()));
         }
         return response;
     }
@@ -484,6 +543,7 @@ public class RagServiceImpl implements RagService {
      */
     @Override
     public Flux<ChatStreamEvent> askStream(ChatRequest request) {
+        long started = System.nanoTime();
 
         // Se resuelve antes de emitir: el controller devuelve el id en X-Conversation-Id.
         Long conversationId = conversationMemory.resolveConversation(
@@ -497,6 +557,7 @@ public class RagServiceImpl implements RagService {
         // llamar al modelo ni guardar nada en el historial.
         Guardrails.Verdict verdict = checkInput(request);
         if (!verdict.allowed()) {
+            recordQuery(request, conversationId, QueryOutcome.BLOCKED, null, null, null, 0, started);
             return Flux.just(ChatStreamEvent.meta(conversationId), ChatStreamEvent.delta(verdict.message()),
                     ChatStreamEvent.done(conversationId, null, null));
         }
@@ -516,6 +577,9 @@ public class RagServiceImpl implements RagService {
         StringBuilder full = new StringBuilder();
         AtomicReference<LlmProvider> providerUsed = new AtomicReference<>();
         AtomicBoolean leaked = new AtomicBoolean(false);
+        // Uso de tokens: OpenAI/Groq lo mandan en el último fragmento (stream-usage=true) y Claude
+        // en el message_delta final; ese fragmento no trae texto y no llega al front.
+        AtomicReference<Usage> usage = new AtomicReference<>();
 
         // Fallback al siguiente proveedor solo antes del primer fragmento (ver LlmExecutor).
         // Si un proveedor termina sin mandar nada se trata como falla (igual que en /ask), así
@@ -527,7 +591,15 @@ public class RagServiceImpl implements RagService {
                                 .messages(history)
                                 .user(userPrompt)
                                 .stream()
-                                .content()
+                                .chatResponse()
+                                .doOnNext(r -> {
+                                    Usage reported = usageOf(r);
+                                    if (reported != null) {
+                                        usage.set(reported);
+                                    }
+                                })
+                                .map(RagServiceImpl::textOf)
+                                .filter(text -> !text.isEmpty())
                                 .switchIfEmpty(Flux.error(new EmptyLlmResponseException(provider.id()))),
                         providerUsed::set)
                 // Cada fragmento se revisa sobre la respuesta acumulada: si aparecen las
@@ -554,11 +626,16 @@ public class RagServiceImpl implements RagService {
         Flux<ChatStreamEvent> persistAndDone = Mono.fromCallable(() -> {
                     List<ChatStreamEvent> events = new ArrayList<>(2);
                     String answer = full.toString();
+                    LlmProvider provider = providerUsed.get();
+                    String providerId = provider != null ? provider.id() : null;
+                    String model = provider != null ? llmOptionsResolver.resolve(provider, settings).getModel() : null;
+                    QueryOutcome outcome = leaked.get() ? QueryOutcome.MODERATED : answeredOutcome(docs);
                     if (!answer.isBlank() && !leaked.get()) {
                         Guardrails.Verdict moderation = guardrails.checkAnswer(question, answer);
                         if (!moderation.allowed()) {
                             logModerated(conversationId, request, moderation);
                             events.add(ChatStreamEvent.replace(moderation.message()));
+                            outcome = QueryOutcome.MODERATED;
                         } else {
                             try {
                                 conversationMemory.saveExchange(conversationId, userId, question, answer);
@@ -570,9 +647,7 @@ public class RagServiceImpl implements RagService {
                             }
                         }
                     }
-                    LlmProvider provider = providerUsed.get();
-                    String providerId = provider != null ? provider.id() : null;
-                    String model = provider != null ? llmOptionsResolver.resolve(provider, settings).getModel() : null;
+                    recordQuery(request, conversationId, outcome, providerId, model, usage.get(), docs.size(), started);
                     events.add(ChatStreamEvent.done(conversationId, providerId, model));
                     return events;
                 })
@@ -581,8 +656,14 @@ public class RagServiceImpl implements RagService {
 
         // Cualquier error dentro del stream se convierte en un evento "error" y el stream se
         // cierra normalmente (sin onErrorResume el SSE se cortaba sin aviso para el front).
+        // El registro del error va en boundedElastic (JPA bloquea; el error puede llegar en un
+        // hilo de Netty). Si el cliente corta el stream no se registra nada.
         return Flux.concat(Mono.just(ChatStreamEvent.meta(conversationId)), deltas, persistAndDone)
-                .onErrorResume(e -> Flux.just(toStreamError(e, conversationId, !full.isEmpty())));
+                .onErrorResume(e -> Mono.fromRunnable(() -> recordQuery(request, conversationId, QueryOutcome.ERROR,
+                                providerUsed.get() != null ? providerUsed.get().id() : null, null, usage.get(),
+                                docs.size(), started))
+                        .subscribeOn(Schedulers.boundedElastic())
+                        .thenMany(Flux.just(toStreamError(e, conversationId, !full.isEmpty()))));
     }
 
     // Traduce la excepción a un evento "error" con un mensaje apto para el usuario; el detalle
