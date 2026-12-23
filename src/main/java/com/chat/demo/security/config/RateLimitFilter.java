@@ -34,7 +34,8 @@ import java.util.concurrent.TimeUnit;
  * - /api/chat/**: por usuario autenticado (cada pregunta tiene costo en el LLM).
  *
  * Corre después de JwtFilter para poder identificar al usuario. La IP real detrás de un
- * reverse proxy requiere server.forward-headers-strategy=native (ver application-prod).
+ * reverse proxy sale de app.rate-limit.client-ip-header (Cloudflare/Render) o de
+ * server.forward-headers-strategy=native (nginx o Apache propios, ver application-prod).
  */
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
@@ -48,12 +49,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final ExpiringBucketStore loginBuckets;
     private final ExpiringBucketStore chatBuckets;
     private final ObjectMapper objectMapper;
+    // Header donde el proxy informa la IP del cliente; vacío = la de la conexión.
+    private final String clientIpHeader;
 
     public RateLimitFilter(
             ObjectMapper objectMapper,
             @Value("${app.rate-limit.login.requests-per-minute:5}") long loginPerMinute,
-            @Value("${app.rate-limit.chat.requests-per-minute:20}") long chatPerMinute) {
+            @Value("${app.rate-limit.chat.requests-per-minute:20}") long chatPerMinute,
+            @Value("${app.rate-limit.client-ip-header:}") String clientIpHeader) {
         this.objectMapper = objectMapper;
+        this.clientIpHeader = clientIpHeader.trim();
         this.loginBuckets = new ExpiringBucketStore(() -> newBucket(loginPerMinute), IDLE_TIMEOUT);
         this.chatBuckets = new ExpiringBucketStore(() -> newBucket(chatPerMinute), IDLE_TIMEOUT);
     }
@@ -74,12 +79,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String authPath = AUTH_PATHS.stream().filter(uri::startsWith).findFirst().orElse(null);
 
         if (uri.startsWith("/api/auth/login") && "POST".equalsIgnoreCase(request.getMethod())) {
-            if (!tryConsume(loginBuckets.get("ip:" + request.getRemoteAddr()), response,
+            if (!tryConsume(loginBuckets.get("ip:" + clientIp(request)), response,
                     "Too many login attempts. Try again later.")) {
                 return;
             }
         } else if (authPath != null && "POST".equalsIgnoreCase(request.getMethod())) {
-            if (!tryConsume(loginBuckets.get(authPath + "|ip:" + request.getRemoteAddr()), response,
+            if (!tryConsume(loginBuckets.get(authPath + "|ip:" + clientIp(request)), response,
                     "Too many attempts. Try again later.")) {
                 return;
             }
@@ -93,6 +98,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private String clientIp(HttpServletRequest request) {
+        String ip = clientIpHeader.isEmpty() ? null : request.getHeader(clientIpHeader);
+        return ip == null || ip.isBlank() ? request.getRemoteAddr() : ip.trim();
     }
 
     private Long currentUserId() {

@@ -183,7 +183,7 @@ Stateless JWT auth. Filter chain (coarse; `@PreAuthorize` on each controller met
 - `/api/documents/**`, `/api/chat/**`, `/api/areas/**` — ADMIN, USER or AREA_ADMIN
 - All other endpoints — authenticated
 
-Unauthenticated → 401 and denied → 403, both as JSON (`JsonSecurityErrorHandler`). `RateLimitFilter` runs after `JwtFilter`: login and the other public auth POSTs are limited per client IP (one counter per endpoint), chat per authenticated user (`app.rate-limit.*`). CORS origins come from `app.cors.allowed-origins` (exact origins, no wildcards, credentials off).
+Unauthenticated → 401 and denied → 403, both as JSON (`JsonSecurityErrorHandler`). `RateLimitFilter` runs after `JwtFilter`: login and the other public auth POSTs are limited per client IP (one counter per endpoint; the IP comes from `app.rate-limit.client-ip-header`, `CF-Connecting-IP` by default because Render sits behind Cloudflare — leave it empty where no proxy overwrites it), chat per authenticated user (`app.rate-limit.*`). CORS origins come from `app.cors.allowed-origins` (exact origins, no wildcards, credentials off).
 
 `ERROR`, `FORWARD` and `ASYNC` dispatches are `permitAll`: `JwtFilter` (a `OncePerRequestFilter`) doesn't run on them and the session is stateless, so they'd arrive anonymous — `ASYNC` is what Flux/SSE responses like `/api/chat/ask/stream` are written in, and only happens after the original `REQUEST` dispatch was authorized.
 
