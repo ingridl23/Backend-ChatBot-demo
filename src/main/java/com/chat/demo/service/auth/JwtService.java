@@ -15,6 +15,9 @@ import io.jsonwebtoken.JwtException;
 @Service
 public class JwtService {
 
+    // Marca del token temporal del login con 2FA: solo sirve para /api/auth/verify-2fa.
+    private static final String TWO_FACTOR_PENDING = "2fa_pending";
+
     private final SecretKey SECRET;
 
     public JwtService(@Value("${JWT_SECRET}") String secret) {
@@ -36,6 +39,11 @@ public class JwtService {
 
     public boolean isTokenValid(String token, UserDetails userDetails) {
         Claims claims = extractAllClaims(token);
+        // El token temporal del 2FA está firmado con la misma clave: sin este control serviría
+        // como sesión y se podría entrar solo con la contraseña, sin el código.
+        if (TWO_FACTOR_PENDING.equals(claims.get("type", String.class))) {
+            return false;
+        }
         String username = claims.getSubject();
         Date expiration = claims.getExpiration();
         return username.equals(userDetails.getUsername()) && expiration.after(new Date());
@@ -54,7 +62,7 @@ public class JwtService {
     public String generateTempToken(String username) {
     	return Jwts.builder()
     			.subject(username)
-    			.claim("type", "2fa_pending")
+    			.claim("type", TWO_FACTOR_PENDING)
     			.issuedAt(new Date())
     			.expiration(new Date(System.currentTimeMillis()+5*60*1000)) // 5 minutos
     			.signWith(SECRET, Jwts.SIG.HS256)
@@ -72,7 +80,7 @@ public class JwtService {
     				.getPayload();
     		
     		String type = claims.get("type", String.class);
-    		if(!"2fa_pending".equals(type)) {
+    		if(!TWO_FACTOR_PENDING.equals(type)) {
     			throw new BadRequestException ("Invalid token type");
     			
     		}

@@ -23,11 +23,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Rate limit en memoria (por instancia):
  * - POST /api/auth/login: por IP (contra fuerza bruta).
+ * - POST /api/auth/verify-2fa, forgot-password, reset-password y google: mismo límite por IP,
+ *   contado aparte en cada uno (contra adivinar el código de 6 dígitos o mandar mails en masa).
  * - /api/chat/**: por usuario autenticado (cada pregunta tiene costo en el LLM).
  *
  * Corre después de JwtFilter para poder identificar al usuario. La IP real detrás de un
@@ -38,6 +41,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final Duration WINDOW = Duration.ofMinutes(1);
     private static final Duration IDLE_TIMEOUT = Duration.ofMinutes(10);
+
+    private static final List<String> AUTH_PATHS = List.of("/api/auth/verify-2fa",
+            "/api/auth/forgot-password", "/api/auth/reset-password", "/api/auth/google");
 
     private final ExpiringBucketStore loginBuckets;
     private final ExpiringBucketStore chatBuckets;
@@ -65,10 +71,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
 
         String uri = request.getRequestURI();
+        String authPath = AUTH_PATHS.stream().filter(uri::startsWith).findFirst().orElse(null);
 
         if (uri.startsWith("/api/auth/login") && "POST".equalsIgnoreCase(request.getMethod())) {
             if (!tryConsume(loginBuckets.get("ip:" + request.getRemoteAddr()), response,
                     "Too many login attempts. Try again later.")) {
+                return;
+            }
+        } else if (authPath != null && "POST".equalsIgnoreCase(request.getMethod())) {
+            if (!tryConsume(loginBuckets.get(authPath + "|ip:" + request.getRemoteAddr()), response,
+                    "Too many attempts. Try again later.")) {
                 return;
             }
         } else if (uri.startsWith("/api/chat/")) {
