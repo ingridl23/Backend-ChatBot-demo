@@ -165,6 +165,15 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
+    public User setEnabled(Long id, boolean enabled) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        user.setEnabled(enabled);
+        user.setUpdatedAt(new Date());
+        return userRepository.save(user);
+    }
+
+    @Override
     public User updateProfile(Long id, UpdateProfileRequest request) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));

@@ -24,6 +24,9 @@ public interface UserRepository extends JpaRepository<User, Long>{
     List<User> findByAreaId(@Param("areaId") Long areaId);
     
     Optional<User> findByEmail(String email);
+
+    // Login con Google: el alta pudo cargarse con mayúsculas y Google lo informa en minúsculas.
+    Optional<User> findFirstByEmailIgnoreCaseOrderById(String email);
     
     
 }

@@ -25,6 +25,9 @@ public interface UserService {
 	    // Edición desde el panel de Sistemas. Los campos opcionales del request en null no se tocan.
 	    void updateUser(Long id, AdminUpdateUserRequest request);
 
+	    // false corta el acceso en el acto: JwtFilter rechaza también los tokens ya emitidos.
+	    User setEnabled(Long id, boolean enabled);
+
 	    User updateProfile(Long id, UpdateProfileRequest request);
 	    void changePassword(Long id, ChangePasswordRequest request);
 }

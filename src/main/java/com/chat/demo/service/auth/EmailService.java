@@ -8,6 +8,8 @@ import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
+import java.util.concurrent.CompletableFuture;
+
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 
@@ -18,16 +20,22 @@ public class EmailService {
 	private static final Logger log = LoggerFactory.getLogger(EmailService.class);
 	private final JavaMailSender mailSender;
 	
-	@Value("{spring.mail.username}")
+	@Value("${spring.mail.username}")
 	private String fromEmail;
 	
 	 /**
      * Manda el email de recuperación de contraseña con un link válido por tiempo limitado.
      * Si el envío falla se loguea el error pero NO se propaga la excepción al usuario:
      * la respuesta del endpoint siempre es 200 (para no revelar si el email existe).
+     * Se manda en segundo plano: el envío tarda segundos, y esa demora delataría qué emails
+     * están registrados (con uno inexistente se responde al instante).
      */
 	
 	public void  sendPasswordResetEmail(String toEmail, String userName, String resetLink) {
+		CompletableFuture.runAsync(() -> send(toEmail, userName, resetLink));
+	}
+	
+	private void send(String toEmail, String userName, String resetLink) {
 		
 		try {
 			MimeMessage message = mailSender.createMimeMessage();

@@ -8,7 +8,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.userdetails.UserDetails;
 
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -82,27 +81,25 @@ public class AuthController {
                 )
         );
 
-        UserDetails userDetails = (UserDetails) authentication.getPrincipal();
+        CustomUserDetails userDetails = (CustomUserDetails) authentication.getPrincipal();
+        return ResponseEntity.ok(loginResponse(userDetails.getUser()));
+    }
 
-        // Obtener el User real para verificar si tiene 2FA
-        CustomUserDetails customDetails = (CustomUserDetails) userDetails;
-        User user = customDetails.getUser();
-
+    // Respuesta común del login con contraseña y con Google: {token}, o
+    // {requiresTwoFactor, tempToken} si el usuario tiene 2FA activo.
+    private Map<String, Object> loginResponse(User user) {
         if (Boolean.TRUE.equals(user.getTwoFactorEnabled())) {
             // 2FA activo: devolver token temporal (5 min) en vez del JWT real
             String tempToken = jwtService.generateTempToken(user.getUserName());
-            log.info("2FA required for user: {}", request.getUserName());
-            return ResponseEntity.ok(Map.of(
+            log.info("2FA required for user: {}", user.getUserName());
+            return Map.of(
                     "requiresTwoFactor", true,
                     "tempToken", tempToken
-            ));
+            );
         }
 
-        log.info("Login successful for user: {}", request.getUserName());
-        String token = jwtService.generateToken(userDetails);
-        return ResponseEntity.ok(Map.of(
-                "token", token
-        ));
+        log.info("Login successful for user: {}", user.getUserName());
+        return Map.of("token", jwtService.generateToken(new CustomUserDetails(user)));
     }
 
     /**
@@ -164,9 +161,8 @@ public class AuthController {
      
      //endpoint para autenticarse con cuenta de google
      @PostMapping("/google")
-     public Map<String, String> googleLogin(
+     public Map<String, Object> googleLogin(
              @Valid @RequestBody GoogleAuthRequest request) {
-         String token = googleAuthService.authenticateWithGoogle(request.getIdToken());
-         return Map.of("token", token);
+         return loginResponse(googleAuthService.authenticateWithGoogle(request.getIdToken()));
      }
 }

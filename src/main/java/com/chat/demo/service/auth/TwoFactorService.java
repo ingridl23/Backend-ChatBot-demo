@@ -12,6 +12,7 @@ import dev.samstevens.totp.secret.DefaultSecretGenerator;
 import dev.samstevens.totp.time.SystemTimeProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.Date;
@@ -22,13 +23,16 @@ import static dev.samstevens.totp.util.Utils.getDataUriForImage;
 public class TwoFactorService {
 
    private static final Logger log = LoggerFactory.getLogger(TwoFactorService.class);
-   private static final String ISSUER = "Municipalidad Chatbot";
+   // Nombre con el que la cuenta aparece en la app de autenticación.
+   private final String issuer;
 
    private final UserRepository userRepository;
    private final DefaultSecretGenerator secretGenerator;
    private final CodeVerifier codeVerifier;
 
-   public TwoFactorService(UserRepository userRepository) {
+   public TwoFactorService(UserRepository userRepository,
+           @Value("${app.two-factor.issuer:ChatBot}") String issuer) {
+       this.issuer = issuer;
        this.userRepository = userRepository;
        this.secretGenerator = new DefaultSecretGenerator();
        this.codeVerifier = new DefaultCodeVerifier(
@@ -149,7 +153,7 @@ public class TwoFactorService {
     	QrData data = new QrData.Builder()
     	.label(email)
     	.secret(secret)
-    	.issuer(ISSUER)
+    	.issuer(issuer)
     	.algorithm(HashingAlgorithm.SHA1)
     	.digits(6)
     	.period(30)
