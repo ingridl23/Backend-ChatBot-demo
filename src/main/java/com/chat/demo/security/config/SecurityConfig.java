@@ -76,6 +76,8 @@ public class SecurityConfig {
                         // Alta de integrantes: ADMIN en su organización; AREA_ADMIN en su área y con
                         // rol USER (ver UserController).
                         .requestMatchers(HttpMethod.POST, "/api/users").hasAnyRole("ADMIN", "AREA_ADMIN")
+                        // Habilitar/deshabilitar: AREA_ADMIN solo en su área (ver UserController).
+                        .requestMatchers(HttpMethod.PATCH, "/api/users/*/enabled").hasAnyRole("SUPER_ADMIN", "AREA_ADMIN")
                         // Listado: ADMIN de la organización; editar/borrar solo SUPER_ADMIN
                         // (@PreAuthorize en UserController).
                         .requestMatchers("/api/users/**").hasRole("ADMIN")

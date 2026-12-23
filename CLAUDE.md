@@ -176,6 +176,7 @@ Stateless JWT auth. Filter chain (coarse; `@PreAuthorize` on each controller met
 - `/api/auth/**` — public (login, `verify-2fa`, `forgot-password`, `reset-password`, `google`); `GET /api/organizations/*/logo|favicon|avatar` — public
 - `/api/users/me/**`, `/api/2fa/**` — any role (own profile/password/2FA)
 - `POST /api/users` — ADMIN or AREA_ADMIN; `/api/users/area/**` — ADMIN or AREA_ADMIN
+- `PATCH /api/users/{id}/enabled` — SUPER_ADMIN or AREA_ADMIN
 - `/api/users/**`, `/api/roles/**`, `/api/permissions/**` — ADMIN (SUPER_ADMIN via the hierarchy)
 - `/api/llm-providers/**` — SUPER_ADMIN only (platform-wide provider API keys, guardrail providers)
 - `/api/platform/**` — SUPER_ADMIN only (stats, CSV exports, DB maintenance)
@@ -194,6 +195,7 @@ Roles are stored in `users_roles` join table; `CustomUserDetails` exposes them a
 - `SUPER_ADMIN` — the Sistemas/cómputos department; platform-wide, across all organizations. Only role that can: upload/create/edit/delete documents (optional `organizationId` on upload/create, defaults to its own), edit/delete users (`GET /api/users?organizationId=X` to list another org), create/rename/delete roles and permissions (ADMIN can only read them), and create/delete organizations. Also reads documents of any organization, and can list every organization (`GET /api/organizations`; others get only their own — `OrganizationRequest` now includes `id`) and another organization's areas (`GET /api/areas?organizationId=X`). The front's Documents page uses these for an organization selector that scopes the list, the area picker and uploads.
 - **Role hierarchy: `SUPER_ADMIN` implies `ADMIN`** (`SecurityConfig.roleHierarchy()`, applied by Spring Security to both the URL rules and `@PreAuthorize`), so a user with only SUPER_ADMIN can use their profile, chat, conversations and every ADMIN action in their own organization. Role checks written by hand don't see the hierarchy: they use `CurrentUserProvider.isAdmin(user)` (ADMIN or SUPER_ADMIN) — never `hasRole(user, "ADMIN")`. The front mirrors it (`isAdmin` is true for SUPER_ADMIN).
 - The first SUPER_ADMIN is granted by `SuperAdminSeedRunner` from `app.super-admin.username` (`SUPER_ADMIN_USERNAME`); an ADMIN can never assign that role.
+- **Disabling a member** (`PATCH /api/users/{id}/enabled`, body `{enabled}`): SUPER_ADMIN anyone, AREA_ADMIN only members of their own area whose only role is USER (`UserController.assertCanChangeEnabled`), nobody themselves; a plain ADMIN gets 403. Access ends on the next request; data is kept.
 - **User edit (`PUT /api/users/{id}`, SUPER_ADMIN) replaces the whole role set** with `rolesId`, so clients must send every role the user should keep (the front's edit modal uses checkboxes pre-filled with all current roles). `UserServiceImpl.updateUser` takes the full `AdminUpdateUserRequest`; `lastName`, `enabled`, `password`, `areaId` and `rolesId` are optional (null = unchanged).
 
 **Tenant/ownership scoping**, on top of role checks. `CurrentUserProvider` gives the authenticated `User` (organization/area loaded) to controllers and services:

@@ -8,6 +8,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.chat.demo.dto.AdminUpdateUserRequest;
 import com.chat.demo.dto.ChangePasswordRequest;
 import com.chat.demo.dto.UpdateProfileRequest;
+import com.chat.demo.dto.UserEnabledRequest;
 import com.chat.demo.dto.UserRequest;
 import com.chat.demo.dto.UserResponse;
 import com.chat.demo.exception.BadRequestException;
@@ -143,6 +145,35 @@ public class UserController {
         userService.updateUser(id, request);
         return userMapper.toResponse(userService.getUserById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found")));
+    }
+
+    // Habilitar o deshabilitar a un integrante (p. ej. un empleado que ya no trabaja): conserva
+    // sus conversaciones y se puede revertir. SUPER_ADMIN a cualquiera; AREA_ADMIN en su área.
+    @PatchMapping("/{id}/enabled")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','AREA_ADMIN')")
+    public UserResponse setEnabled(@PathVariable Long id, @Valid @RequestBody UserEnabledRequest request) {
+        User target = userService.getUserById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        assertCanChangeEnabled(target, currentUserProvider.requireUser());
+        return userMapper.toResponse(userService.setEnabled(id, request.enabled()));
+    }
+
+    // Nadie se deshabilita a sí mismo (quedaría afuera sin poder volver). Un AREA_ADMIN solo
+    // alcanza a los integrantes de su área que no tienen otro rol además de USER.
+    void assertCanChangeEnabled(User target, User caller) {
+        if (target.getId().equals(caller.getId())) {
+            throw new BadRequestException("You cannot change your own access");
+        }
+        if (currentUserProvider.isSuperAdmin(caller)) {
+            return;
+        }
+        boolean sameArea = caller.getArea() != null && target.getArea() != null
+                && caller.getArea().getId().equals(target.getArea().getId());
+        boolean onlyUser = target.getRoles().stream()
+                .allMatch(r -> CurrentUserProvider.ROLE_USER.equals(r.getName()));
+        if (!sameArea || !onlyUser) {
+            throw new AccessDeniedException("AREA_ADMIN can only change the access of USER members of their own area");
+        }
     }
 
     // Borrar usuarios: solo el SUPER_ADMIN (Sistemas), en cualquier organización.
