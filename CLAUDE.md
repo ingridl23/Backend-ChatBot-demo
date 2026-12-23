@@ -49,6 +49,7 @@ CLAUDE_ENABLED=false / ANTHROPIC_API_KEY=<key>
 LLM_CREDENTIALS_KEY=<32 bytes base64>  # AES-256-GCM key for API keys saved from the panel
 # Optional, login extras:
 MAIL_USERNAME / MAIL_PASSWORD  # Gmail SMTP for password recovery (app starts without them)
+RESEND_API_KEY / RESEND_FROM   # Resend HTTPS API; when the key is set it replaces SMTP (Render free blocks SMTP ports)
 FRONTEND_URL=<front base url>  # reset-password link (defaults to http://localhost:5173)
 TWO_FACTOR_ISSUER=<name>       # account name shown in the authenticator app
 GOOGLE_CLIENT_ID=<client id>   # Google login
